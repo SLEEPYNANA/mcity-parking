@@ -1,0 +1,78 @@
+# mCITY Car Park — standalone edition
+
+Prepared from the working private Sites version. This is a separate deployment package: it does not change the current site. The standalone application uses its own email/password accounts, not ChatGPT sign-in.
+
+## Included
+
+- The existing parking cards, map, register, yellow/blue status rules, ownership/rental fields, register archives and daily incident workflow.
+- Standalone Node 24 server and SQLite database. No npm dependencies are needed.
+- Invite-only accounts: **viewer** can read; **staff** and **admin** can save register/case changes. The backend enforces read-only roles; hiding buttons is not the security boundary.
+- Password hashing using scrypt, opaque hashed sessions, HttpOnly/SameSite cookies (Secure in production), same-origin write checks, sign-in attempt limits, logout, password change and session revocation.
+- One-time administrator setup; command-line account creation/reset/disable. There is no public signup or automated reset-email service in this edition.
+- A Dockerfile, Render deployment blueprint and GitHub test workflow.
+
+This is a tested migration candidate, not a completed hosting deployment or an independent security audit. Keep the current site running until the replacement is deployed, data is transferred and management has tested it.
+
+## Data stays separate from code
+
+Resident names, regos, contacts, existing incidents and archive data are NOT included in this source package. The register starts blank with all 557 spot identifiers and plan locations. Source files are not a live database backup. Do not put resident exports, SQLite files, passwords or setup keys in GitHub.
+
+The supplied floor-plan drawing remains building-specific. Use a **private repository**.
+
+## Local test
+
+1. Install Node 24 or later.
+2. Run `npm run build` and `npm test`.
+3. Set `APP_ORIGIN=http://localhost:3000`, `DATABASE_PATH=./storage/mcity.sqlite` and a random `AUTH_SETUP_TOKEN` of at least 32 characters in your local environment.
+4. Run `npm start`. Visit `/setup` to create the first administrator, then `/login` for ordinary sign-in.
+
+Never reuse test credentials for real accounts. The setup key is entered on the HTTPS setup form and is never placed in a URL.
+
+## Hosting on Render
+
+1. Create an empty **private** GitHub repository named `mcity-parking`. Upload these source files; do not upload database exports.
+2. Connect that repository to Render and deploy the included `render.yaml` blueprint. It declares a paid service and persistent disk: review the hosting charge before provisioning. No service or charge has been created by this package.
+3. Set `APP_ORIGIN` to the exact HTTPS URL assigned by the host, without a trailing slash. The database must be on the disk at `/app/storage/mcity.sqlite`.
+4. Obtain the generated `AUTH_SETUP_TOKEN` from the hosting dashboard privately. Open `/setup` over HTTPS and create your administrator account. Do not paste passwords or the setup key into chat.
+5. Import the live data **before opening the main workspace** if using the full transfer procedure below. A regular visit to `/` seeds a blank register.
+6. Check owner/staff/viewer access, a real record save, its archive, temporary parking conflicts, daily follow-ups and a backup restore before replacing the old URL.
+7. Attach a domain only when you are ready. Keep the service single-instance with this SQLite design; horizontal scaling needs a database architecture change.
+
+Render disk-backed services can briefly interrupt during deployment. Maintain consistent database backups separate from the host; disk snapshots alone are not a database recovery plan.
+
+Official hosting references:
+- https://render.com/docs/blueprint-spec
+- https://render.com/docs/docker
+- https://render.com/docs/disks
+
+## Accounts
+
+Account administration currently uses the hosting shell; a user-management screen can be added later.
+
+- `node scripts/user.mjs list`
+- `node scripts/user.mjs add someone@example.com viewer` (or `staff`/`admin`), supplying `{ "password": "..." }` through private stdin.
+- `node scripts/user.mjs reset someone@example.com`, supplying the new password through private stdin. Existing sessions are revoked.
+- `node scripts/user.mjs disable someone@example.com`. The last administrator cannot be disabled.
+
+Don't put passwords in command arguments or Git. Users can change their own password at `/account`. New public self-registration is intentionally unavailable. Giving a website account never grants GitHub/developer access.
+
+## Transfer the existing live data
+
+The current site remains the authoritative source until cutover. No live data has been moved yet.
+
+- **Current register only:** export its JSON backup from the old site and use Import backup after signing in to the new site as staff/admin. This route does not transfer old archives or incidents.
+- **Full migration:** export the five application tables from the old site's database viewer: `parking_registry`, `parking_archive`, `parking_audit`, `parking_cases`, `parking_case_events`. Create a private JSON bundle of the form `{ "tables": { "parking_registry": [rows], "parking_archive": [rows], ... } }`. Each row must retain its original column values; JSON `data` columns remain JSON strings.
+- On a fresh target database, run `node scripts/import-transfer.mjs /private/path/full-transfer.json` using the hosting shell. It inserts all five tables in one transaction and refuses to overwrite existing application records. User accounts are deliberately separate.
+- Compare source/target row counts and spot/case/archive contents, then test reads and saves. Pause edits during the final export/cutover to avoid losing updates made after the export. Keep the old site available until acceptance.
+
+Large register/archive rows exceed the connected database row viewer's safe response limit; a complete export is needed rather than copying a truncated display. This package does not pretend that a seed file is the live data.
+
+## Backup and recovery
+
+Run `node scripts/backup.mjs /private/path/backup.sqlite` for a consistent database backup, then keep an encrypted copy away from this host. Test restoration into a separate instance before relying on it. The backup includes account password hashes and session records, so treat it as sensitive. Stop the service before replacing its database during a planned restore, and remove restored session rows before bringing it online.
+
+## Future changes through ChatGPT
+
+Once this private repository and hosting connection are set up, ChatGPT can help prepare changes and tests in that repository. Reviewed commits on the connected deployment branch can publish through Render. Your users only see the parking website and its own account login. They do not receive development access.
+
+Before commercial rollout, add the building's operational requirements: managed account onboarding/reset, MFA if required, off-host backup scheduling and verified restoration, monitoring and a security review. This package does not claim those services are already operating.
