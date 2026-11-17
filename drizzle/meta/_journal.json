@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1794950400000,
+      "tag": "0000_parking_registry",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1795036800000,
+      "tag": "0001_registry_archive",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1795123200000,
+      "tag": "0002_parking_cases",
+      "breakpoints": true
+    }
+  ]
+}

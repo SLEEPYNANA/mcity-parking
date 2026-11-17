@@ -1,0 +1,8 @@
+// Run in the hosting shell. Passwords are read from stdin, never command arguments.
+import {openDB} from '../db.mjs';import {addUser,passwordHash,normalizeEmail} from '../auth.mjs';
+const [action,emailArg,role='viewer']=process.argv.slice(2),email=normalizeEmail(emailArg);const {db}=openDB(process.env.DATABASE_PATH||'./storage/mcity.sqlite');
+if(action==='list'){console.log(db.prepare('SELECT email,role,active,created_at FROM auth_users').all());}
+else if(action==='add'){let raw='';for await(const chunk of process.stdin)raw+=chunk;const {password}=JSON.parse(raw);await addUser(db,email,password,role);console.log('Account created.');}
+else if(action==='reset'){let raw='';for await(const chunk of process.stdin)raw+=chunk;const {password}=JSON.parse(raw),hash=await passwordHash(password);const row=db.prepare('SELECT id FROM auth_users WHERE email=?').get(email);if(!row)throw Error('Account not found');db.prepare('UPDATE auth_users SET password_hash=? WHERE id=?').run(hash,row.id);db.prepare('DELETE FROM auth_sessions WHERE user_id=?').run(row.id);console.log('Password reset; existing sessions revoked.');}
+else if(action==='disable'){const row=db.prepare('SELECT id,role FROM auth_users WHERE email=? AND active=1').get(email);if(!row)throw Error('Account not found');if(row.role==='admin'&&db.prepare("SELECT COUNT(*) n FROM auth_users WHERE role='admin' AND active=1").get().n<=1)throw Error('Cannot disable the last administrator');db.prepare('UPDATE auth_users SET active=0 WHERE id=?').run(row.id);db.prepare('DELETE FROM auth_sessions WHERE user_id=?').run(row.id);console.log('Account disabled.');}
+else throw Error('Use list, add EMAIL ROLE, reset EMAIL, or disable EMAIL');db.close();

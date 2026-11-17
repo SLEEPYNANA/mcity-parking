@@ -1,0 +1,2 @@
+import {openDB} from '../db.mjs';import path from 'node:path';import fs from 'node:fs';
+const target=process.argv[2];if(!target)throw Error('Supply a new absolute backup file path');fs.mkdirSync(path.dirname(path.resolve(target)),{recursive:true});const {db}=openDB(process.env.DATABASE_PATH||'./storage/mcity.sqlite');db.prepare('VACUUM INTO ?').run(path.resolve(target));db.close();console.log('Consistent SQLite backup created. Store a copy away from this host.');

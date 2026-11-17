@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: mcity-parking
+    runtime: docker
+    plan: starter
+    healthCheckPath: /health
+    numInstances: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: APP_ORIGIN
+        sync: false
+      - key: AUTH_SETUP_TOKEN
+        generateValue: true
+      - key: DATABASE_PATH
+        value: /app/storage/mcity.sqlite
+    disk:
+      name: mcity-data
+      mountPath: /app/storage
+      sizeGB: 1
