@@ -1,4 +1,6 @@
-# mCITY Car Park — standalone edition
+# mCITY Car Park — code review handover
+
+Start with [Reviewer guide](docs/REVIEW_GUIDE.md), [Architecture](docs/ARCHITECTURE.md) and [Verification results](docs/VERIFICATION.md). The root is the standalone candidate; [reference/live-site](reference/live-site) contains the sanitized live implementation. Neither contains the live resident database.
 
 Prepared from the working private Sites version. This is a separate deployment package: it does not change the current site. The standalone application uses its own email/password accounts, not ChatGPT sign-in.
 

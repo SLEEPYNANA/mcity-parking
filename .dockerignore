@@ -6,3 +6,7 @@ exports
 node_modules
 *.sqlite*
 *.zip
+
+reference
+docs
+tests

@@ -1,0 +1,8 @@
+(()=>{
+let editable=false;
+const ids=['add','editSpot','reportSpotIncident','endRental','delete','newCase','caseStillHere','caseHasMoved','saveCase','import','retrySync','recoverDraft','migrateLocal'];
+function apply(){if(editable)return;for(const id of ids){const el=document.getElementById(id);if(el){el.hidden=true;el.disabled=true;}}for(const selector of ['#form input','#form select','#form textarea','#form button','#caseForm input','#caseForm select','#caseForm textarea','#caseForm button'])for(const el of document.querySelectorAll(selector))el.disabled=true;}
+const observer=new MutationObserver(apply);observer.observe(document.body,{childList:true,subtree:true});
+apply();
+fetch('/api/access',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('Access unavailable');return r.json();}).then(access=>{if(access.canEdit){editable=true;observer.disconnect();for(const id of ids){const el=document.getElementById(id);if(el){el.hidden=false;el.disabled=false;}}for(const el of document.querySelectorAll('#form input,#form select,#form textarea,#form button,#caseForm input,#caseForm select,#caseForm textarea,#caseForm button'))el.disabled=false;document.getElementById('form').hidden=true;for(const id of ['retrySync','recoverDraft','migrateLocal'])document.getElementById(id).hidden=true;}else{const note=document.createElement('p');note.textContent='Viewer access · Explore parking records, incidents and archives. Changes can only be saved by the site owner.';note.className='panel';note.style.padding='12px 18px';document.querySelector('main').prepend(note);apply();}}).catch(()=>apply());
+})();

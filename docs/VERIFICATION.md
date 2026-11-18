@@ -1,0 +1,22 @@
+# Verification record — 19 November 2026
+
+## Provenance
+
+- Standalone baseline: GitHub main commit `100cd6aeb64ed0b8bf2cd6cd74fcc0d872260fbf`.
+- Sanitized live reference: Sites source commit `8ffd2d9484283e378961e351fb2157b647cf3af2`.
+- Review additions: documentation, synthetic live-source reference, updated owner-aware reference tests, viewer-write checks, standalone record/incident integration tests and CI coverage for both implementations.
+- Runtime for this check: Node v24.22.3, Linux.
+
+## Checks actually executed
+
+| Command | Result | Scope |
+| --- | --- | --- |
+| npm run build | PASS | Standalone Worker/assets generation |
+| npm test | PASS | Admin bootstrap, login, identity spoof rejection, private assets, viewer writes, origin checks, password/session revocation, logout, rate limits, staff saves, stale revisions, archives, incident conflicts/history/release |
+| npm run test:live | PASS | Sanitized live build, 557 IDs, schema, registry validation/save, audit, immutable archives, B-series integration, incident conflicts/history, manual temporary spot and viewer write denial |
+
+All test records are synthetic and use temporary/in-memory databases. No production records were written. npm emitted a host configuration warning about http-proxy; test commands exited successfully.
+
+The suites do not prove every UI path, production security or operational readiness. Docker is unavailable in the review environment, so no container build was performed. No live Render deployment or production migration was performed. Browser/mobile, load, full backup recovery, email delivery and platform sign-in as an external reviewer are not certified by these tests. See REVIEW_GUIDE.md for the remaining acceptance work.
+
+GitHub Actions runs the two suites on future pushes/PRs; inspect the Actions result for the exact review commit rather than treating this report as a substitute for CI.
