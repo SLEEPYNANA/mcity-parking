@@ -1,0 +1,11 @@
+import {randomBytes,createHmac,createCipheriv,createDecipheriv,timingSafeEqual} from 'node:crypto';
+const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+export function base32(bytes){let bits=0,value=0,out='';for(const b of bytes){value=(value<<8)|b;bits+=8;while(bits>=5){out+=alphabet[(value>>>(bits-5))&31];bits-=5;}}if(bits)out+=alphabet[(value<<(5-bits))&31];return out;}
+export function keyFrom(value){if(!/^[a-f0-9]{64}$/i.test(value||''))throw Error('MFA_KEY must be 32 random bytes in hex');return Buffer.from(value,'hex');}
+export function initMfa(db){db.exec('CREATE TABLE IF NOT EXISTS admin_mfa (user_id TEXT PRIMARY KEY REFERENCES auth_users(id), secret TEXT NOT NULL, last_step INTEGER NOT NULL DEFAULT -1); CREATE TABLE IF NOT EXISTS mfa_sessions (token_hash TEXT PRIMARY KEY REFERENCES auth_sessions(token_hash) ON DELETE CASCADE)');}
+export function newSeed(){return randomBytes(20);}
+export function seal(seed,key,id){const iv=randomBytes(12),c=createCipheriv('aes-256-gcm',key,iv);c.setAAD(Buffer.from(id));return Buffer.concat([iv,c.update(seed),c.final(),c.getAuthTag()]).toString('base64');}
+export function openSeed(value,key,id){const b=Buffer.from(value,'base64'),d=createDecipheriv('aes-256-gcm',key,b.subarray(0,12));d.setAAD(Buffer.from(id));d.setAuthTag(b.subarray(-16));return Buffer.concat([d.update(b.subarray(12,-16)),d.final()]);}
+export function totp(seed,step){const counter=Buffer.alloc(8);counter.writeBigUInt64BE(BigInt(step));const h=createHmac('sha1',seed).update(counter).digest(),offset=h[h.length-1]&15;return String((h.readUInt32BE(offset)&0x7fffffff)%1000000).padStart(6,'0');}
+export function matchingStep(seed,code,now=Date.now()){if(typeof code!=='string'||!/^\d{6}$/.test(code))return null;const step=Math.floor(now/30000);for(const s of [step,step-1,step+1])if(s>=0&&timingSafeEqual(Buffer.from(totp(seed,s)),Buffer.from(code)))return s;return null;}
+export function verifyMfa(db,id,key,code){const row=db.prepare('SELECT secret,last_step FROM admin_mfa WHERE user_id=?').get(id);if(!row||!key)return false;const step=matchingStep(openSeed(row.secret,key,id),code);if(step===null)return false;return db.prepare('UPDATE admin_mfa SET last_step=? WHERE user_id=? AND last_step<? AND secret=?').run(step,id,step,row.secret).changes===1;}
