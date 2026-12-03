@@ -7,10 +7,10 @@ Prepared from the working private Sites version. This is a separate deployment p
 ## Included
 
 - The existing parking cards, map, register, yellow/blue status rules, ownership/rental fields, register archives and daily incident workflow.
-- Standalone Node 24 server and SQLite database. No npm dependencies are needed.
+- Standalone Node 24 server and SQLite database. Uses the SimpleWebAuthn server dependency.
 - Invite-only accounts: **viewer** can read; **staff** and **admin** can save register/case changes. The backend enforces read-only roles; hiding buttons is not the security boundary.
 - Password hashing using scrypt, opaque hashed sessions, HttpOnly/SameSite cookies (Secure in production), same-origin write checks, sign-in attempt limits, logout, password change and session revocation.
-- One-time administrator setup; command-line account creation/reset/disable. There is no public signup or automated reset-email service in this edition.
+- Private command-line account creation/reset/disable; administrator passkeys. There is no public signup or automated reset-email service in this edition.
 - A Dockerfile, Render deployment blueprint and GitHub test workflow.
 
 This is a tested migration candidate, not a completed hosting deployment or an independent security audit. Keep the current site running until the replacement is deployed, data is transferred and management has tested it.
@@ -24,18 +24,18 @@ The supplied floor-plan drawing remains building-specific. Use a **private repos
 ## Local test
 
 1. Install Node 24 or later.
-2. Run `npm run build` and `npm test`.
-3. Set `APP_ORIGIN=http://localhost:3000`, `DATABASE_PATH=./storage/mcity.sqlite` and a random `AUTH_SETUP_TOKEN` of at least 32 characters in your local environment.
-4. Run `npm start`. Visit `/setup` to create the first administrator, then `/login` for ordinary sign-in.
+2. Run `npm install --ignore-scripts`, `npm run build` and `npm test`.
+3. Set `APP_ORIGIN=http://localhost:3000` and `DATABASE_PATH=./storage/mcity.sqlite` in your local environment.
+4. Create your administrator through `scripts/user.mjs` in a trusted terminal if needed. Run `npm start`, visit `/login`, and follow the passkey enrollment instructions below.
 
-Never reuse test credentials for real accounts. The setup key is entered on the HTTPS setup form and is never placed in a URL.
+Never reuse test credentials for real accounts. The browser setup endpoint is disabled.
 
 ## Hosting on Render
 
 1. Create an empty **private** GitHub repository named `mcity-parking`. Upload these source files; do not upload database exports.
 2. Connect that repository to Render and deploy the included `render.yaml` blueprint. It declares a paid service and persistent disk: review the hosting charge before provisioning. No service or charge has been created by this package.
 3. Set `APP_ORIGIN` to the exact HTTPS URL assigned by the host, without a trailing slash. The database must be on the disk at `/app/storage/mcity.sqlite`.
-4. Obtain the generated `AUTH_SETUP_TOKEN` from the hosting dashboard privately. Open `/setup` over HTTPS and create your administrator account. Do not paste passwords or the setup key into chat.
+4. Create the administrator through the trusted hosting shell and approve their first passkey. Do not paste passwords into chat.
 5. Import the live data **before opening the main workspace** if using the full transfer procedure below. A regular visit to `/` seeds a blank register.
 6. Check owner/staff/viewer access, a real record save, its archive, temporary parking conflicts, daily follow-ups and a backup restore before replacing the old URL.
 7. Attach a domain only when you are ready. Keep the service single-instance with this SQLite design; horizontal scaling needs a database architecture change.
@@ -78,3 +78,6 @@ Run `node scripts/backup.mjs /private/path/backup.sqlite` for a consistent datab
 Once this private repository and hosting connection are set up, ChatGPT can help prepare changes and tests in that repository. Reviewed commits on the connected deployment branch can publish through Render. Your users only see the parking website and its own account login. They do not receive development access.
 
 Before commercial rollout, add the building's operational requirements: managed account onboarding/reset, MFA if required, off-host backup scheduling and verified restoration, monitoring and a security review. This package does not claim those services are already operating.
+
+## Administrator passkeys
+Existing users and parking records are preserved. The browser uses WebAuthn with required device user verification. First sign in with email/password, create a passkey using the browser prompt, and copy the displayed enrollment request ID (not a secret setup key). In a separate trusted server terminal, with the same DATABASE_PATH and APP_ORIGIN, run `node scripts/approve-passkey.mjs EMAIL REQUEST_ID`. Only approve the ID personally observed on the administrator's device after verifying identity. Never approve an unsolicited request. Sign in again using email/password and the passkey. No admin session is issued before approval and successful authentication. The passkey is tied to the exact origin; enroll again for a different production domain. A lost passkey requires a reviewed operator recovery procedure; do not disable MFA in production. Existing TOTP is superseded on this branch; no old TOTP secrets are needed. Use a modern browser supporting WebAuthn JSON methods (recent Safari/Chrome). Browser/device testing is required before deployment.
