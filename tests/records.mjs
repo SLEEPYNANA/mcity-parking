@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';import os from 'node:os';import path from 'node:path';
 import {createApp} from '../server.mjs';import {addUser} from '../auth.mjs';
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mcity-records-'));
-const origin='http://localhost:3000';const {server,db}=createApp({dbPath:path.join(dir,'test.sqlite'),origin,production:false});
+const origin='http://localhost:3000';const {server,db}=createApp({dbPath:path.join(dir,'test.sqlite'),origin,production:false,requirePasskey:false});
 await addUser(db,'staff@example.test','synthetic-password-only','staff');
 await new Promise(r=>server.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+server.address().port;
 let cookie='';async function request(route,method='GET',body){return fetch(base+route,{method,headers:{origin,'content-type':'application/json',cookie},...(body?{body:JSON.stringify(body)}:{})});}
