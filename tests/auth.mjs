@@ -10,5 +10,15 @@ await addUser(db,'viewer@example.test','viewer-password-one','viewer');r=await r
 assert.equal((await request('/api/registry','PUT',registry,admin,false)).status,403);assert.equal((await request('/auth/login','POST',{email:'admin@example.test',password:'wrong'})).status,401);
 assert.equal((await request('/auth/password','POST',{currentPassword:'wrong',newPassword:'replacement-password'},admin)).status,401);r=await request('/auth/password','POST',{currentPassword:'test-password-one',newPassword:'replacement-password'},admin);assert.equal(r.status,200);const newAdmin=cookieOf(r);assert.equal((await request('/api/me','GET',null,admin)).status,401);assert.equal((await request('/api/me','GET',null,newAdmin)).status,200);assert.equal((await request('/auth/logout','POST',{},newAdmin)).status,200);assert.equal((await request('/api/me','GET',null,newAdmin)).status,401);
 for(let i=0;i<11;i++)r=await request('/auth/login','POST',{email:'unknown@example.test',password:'wrong'});assert.equal(r.status,429);
+// An existing saturated counter from an older installation must not block another account.
+db.prepare('INSERT OR REPLACE INTO auth_attempts (key, attempts, expires_at) VALUES (?, ?, ?)').run(
+  'login-global', 120, Date.now() + 15 * 60 * 1000
+);
+const unaffectedLogin = await request('/auth/login', 'POST', {
+  email: 'viewer@example.test',
+  password: 'viewer-password-one'
+});
+assert.equal(unaffectedLogin.status, 200);
+
 console.log('PASS: standalone admin setup, email/password login, no public resident data, spoofed-header protection, viewer read-only enforcement, origin checks, password change/session revocation, logout and rate limits.');
 }finally{await new Promise(resolve=>server.close(resolve));db.close();fs.rmSync(dir,{recursive:true,force:true});}
