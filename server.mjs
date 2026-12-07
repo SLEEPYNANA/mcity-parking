@@ -1,13 +1,41 @@
 import {isIP} from 'node:net';
 import http from 'node:http';import fs from 'node:fs';import path from 'node:path';import {pathToFileURL} from 'node:url';import {openDB} from './db.mjs';import {addUser,passwordMatches,passwordHash,createSession,getSession,normalizeEmail,rateLimit,safeEqual,digest} from './auth.mjs';import worker from './dist/server/index.js';
-export function createApp({dbPath=process.env.DATABASE_PATH||'./storage/mcity.sqlite',origin=process.env.APP_ORIGIN||'http://localhost:3000',setupToken=process.env.AUTH_SETUP_TOKEN||'',trustLocalProxy=process.env.TRUST_LOCAL_PROXY==='1',production=process.env.NODE_ENV==='production'}={}){const configured=new URL(origin);if(production&&configured.protocol!=='https:')throw Error('APP_ORIGIN must use HTTPS in production');const {db,env}=openDB(dbPath);const login=fs.readFileSync(new URL('./login.html',import.meta.url),'utf8'),account=fs.readFileSync(new URL('./account.html',import.meta.url),'utf8');
+function canonicalIP(value) {
+  if (typeof value !== 'string' || value.includes('%') || !isIP(value)) return null;
+  if (isIP(value) === 4) return value;
+  const address = new URL('http://[' + value + ']').hostname.slice(1, -1);
+  const mapped = /^::ffff:([a-f0-9]{1,4}):([a-f0-9]{1,4})$/.exec(address);
+  if (!mapped) return address;
+  const high = parseInt(mapped[1], 16), low = parseInt(mapped[2], 16);
+  return [high >>> 8, high & 255, low >>> 8, low & 255].join('.');
+}
+
+function forwardedClient(peer, header, trusted) {
+  let address = canonicalIP(peer);
+  if (!trusted.has(address) || typeof header !== 'string') return null;
+  const hops = header.split(',');
+  for (let i = hops.length - 1; i >= 0; i--) {
+    address = canonicalIP(hops[i].trim());
+    if (!address || !trusted.has(address)) return address;
+  }
+  return null;
+}
+
+export function createApp({dbPath=process.env.DATABASE_PATH||'./storage/mcity.sqlite',origin=process.env.APP_ORIGIN||'http://localhost:3000',setupToken=process.env.AUTH_SETUP_TOKEN||'',trustedProxyIPs=process.env.TRUSTED_PROXY_IPS||'',trustLocalProxy=process.env.TRUST_LOCAL_PROXY==='1',production=process.env.NODE_ENV==='production'}={}){
+const trusted = new Set(trustedProxyIPs ? trustedProxyIPs.split(',').map(ip => canonicalIP(ip.trim())) : []);
+if (trusted.has(null)) throw Error('TRUSTED_PROXY_IPS requires comma-separated IP addresses');
+if (trusted.size && trustLocalProxy) throw Error('Choose one proxy mode');
+const configured=new URL(origin);if(production&&configured.protocol!=='https:')throw Error('APP_ORIGIN must use HTTPS in production');const {db,env}=openDB(dbPath);const login=fs.readFileSync(new URL('./login.html',import.meta.url),'utf8'),account=fs.readFileSync(new URL('./account.html',import.meta.url),'utf8');
 const cookie=token=>`mcity_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800${production?'; Secure':''}`;
 const server=http.createServer(async(req,res)=>{const reply=(status,value,headers={})=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'same-origin','x-frame-options':'DENY',...(production?{'strict-transport-security':'max-age=31536000'}:{}),...headers});res.end(typeof value==='string'?value:JSON.stringify(value));};try{const url=new URL(req.url,configured.origin),method=req.method||'GET';if(url.pathname==='/health'&&method==='GET')return reply(200,{status:'ok'});if(['GET','HEAD'].includes(method)&&['/login','/setup'].includes(url.pathname))return reply(200,method==='HEAD'?'':login,{'content-type':'text/html; charset=utf-8'});
 if(!['GET','HEAD'].includes(method)&&req.headers.origin!==configured.origin)return reply(403,{error:'Request origin not allowed'});let body='';if(!['GET','HEAD'].includes(method)){for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>1900000)return reply(413,{error:'Request too large'});}}
 if (method === 'POST' && url.pathname === '/auth/login') {
   const peer = req.socket.remoteAddress;
   let client = peer;
-  if (trustLocalProxy) {
+  if (trusted.size) {
+    client = forwardedClient(peer, req.headers['x-forwarded-for'], trusted);
+    if (!client) return reply(403, {error: 'Verified client address required'});
+  } else if (trustLocalProxy) {
     if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(peer)) return reply(403, {error: 'Trusted proxy required'});
     client = req.headers['x-real-ip'];
     if (typeof client !== 'string' || !isIP(client)) return reply(400, {error: 'Invalid proxy configuration'});
@@ -29,4 +57,3 @@ const headers=new Headers(req.headers);for(const key of [...headers.keys()])if(k
 }catch(error){if(error instanceof SyntaxError)return reply(400,{error:'Invalid request'});if(/password|valid email|role/i.test(error.message))return reply(400,{error:error.message});console.error('Request failed:',error.name);return reply(500,{error:'Unable to complete request'});}});
 return{server,db};}
 if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href){const {server}=createApp();server.listen(Number(process.env.PORT)||3000,process.env.TRUST_LOCAL_PROXY==='1'?'127.0.0.1':'0.0.0.0',()=>console.log('mCITY server started'));}
-
