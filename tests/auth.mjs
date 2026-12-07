@@ -1,3 +1,5 @@
+import {digest} from '../auth.mjs';
+import {request as httpRequest} from 'node:http';
 import assert from 'node:assert/strict';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import {createApp} from '../server.mjs';import {addUser} from '../auth.mjs';
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mcity-auth-'));const origin='http://127.0.0.1:3000',setupToken='test-only-setup-key-32-characters-long';const {server,db}=createApp({dbPath:path.join(dir,'test.sqlite'),origin,setupToken,production:false});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const base='http://127.0.0.1:'+server.address().port;
 async function request(route,method='GET',body,cookie,sendOrigin=true){return fetch(base+route,{method,redirect:'manual',headers:{...(sendOrigin?{origin}:{}),'content-type':'application/json',...(cookie?{cookie}:{})},...(body?{body:JSON.stringify(body)}:{})});}const cookieOf=r=>r.headers.get('set-cookie')?.split(';')[0];
@@ -10,5 +12,48 @@ await addUser(db,'viewer@example.test','viewer-password-one','viewer');r=await r
 assert.equal((await request('/api/registry','PUT',registry,admin,false)).status,403);assert.equal((await request('/auth/login','POST',{email:'admin@example.test',password:'wrong'})).status,401);
 assert.equal((await request('/auth/password','POST',{currentPassword:'wrong',newPassword:'replacement-password'},admin)).status,401);r=await request('/auth/password','POST',{currentPassword:'test-password-one',newPassword:'replacement-password'},admin);assert.equal(r.status,200);const newAdmin=cookieOf(r);assert.equal((await request('/api/me','GET',null,admin)).status,401);assert.equal((await request('/api/me','GET',null,newAdmin)).status,200);assert.equal((await request('/auth/logout','POST',{},newAdmin)).status,200);assert.equal((await request('/api/me','GET',null,newAdmin)).status,401);
 for(let i=0;i<11;i++)r=await request('/auth/login','POST',{email:'unknown@example.test',password:'wrong'});assert.equal(r.status,429);
+// An existing saturated counter from an older installation must not block another account.
+db.prepare('INSERT OR REPLACE INTO auth_attempts (key, attempts, expires_at) VALUES (?, ?, ?)').run(
+  'login-global', 120, Date.now() + 15 * 60 * 1000
+);
+const unaffectedLogin = await request('/auth/login', 'POST', {
+  email: 'viewer@example.test',
+  password: 'viewer-password-one'
+});
+assert.equal(unaffectedLogin.status, 200);
+
+// Seed the source counter locally so this check needs only two requests.
+db.prepare('UPDATE auth_attempts SET attempts=120 WHERE key=?').run('login-ip:' + digest('127.0.0.1'));
+const credentials = JSON.stringify({email: 'viewer@example.test', password: 'viewer-password-one'});
+function loginFrom(localAddress) {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(base + '/auth/login', {
+      method: 'POST', localAddress, agent: false,
+      headers: {origin, 'content-type': 'application/json', 'x-real-ip': '192.0.2.99'}
+    }, res => { res.resume(); resolve(res.statusCode); });
+    req.on('error', reject);
+    req.end(credentials);
+  });
+}
+assert.equal(await loginFrom('127.0.0.1'), 429);
+if (process.platform === 'linux') assert.equal(await loginFrom('127.0.0.2'), 200);
+const proxyApp = createApp({dbPath: path.join(dir, 'proxy.sqlite'), origin, production: false, trustLocalProxy: true});
+await new Promise(resolve => proxyApp.server.listen(0, '127.0.0.1', resolve));
+try {
+  await addUser(proxyApp.db, 'viewer@example.test', 'viewer-password-one', 'viewer');
+  proxyApp.db.prepare('INSERT INTO auth_attempts (key, attempts, expires_at) VALUES (?, 120, ?)').run(
+    'login-ip:' + digest('192.0.2.1'), Date.now() + 900000
+  );
+  const proxyLogin = ip => fetch('http://127.0.0.1:' + proxyApp.server.address().port + '/auth/login', {
+    method: 'POST', headers: {origin, ...(ip ? {'x-real-ip': ip} : {})}, body: credentials
+  });
+  assert.equal((await proxyLogin()).status, 400);
+  assert.equal((await proxyLogin('192.0.2.1')).status, 429);
+  assert.equal((await proxyLogin('192.0.2.2')).status, 200);
+} finally {
+  await new Promise(resolve => proxyApp.server.close(resolve));
+  proxyApp.db.close();
+}
 console.log('PASS: standalone admin setup, email/password login, no public resident data, spoofed-header protection, viewer read-only enforcement, origin checks, password change/session revocation, logout and rate limits.');
 }finally{await new Promise(resolve=>server.close(resolve));db.close();fs.rmSync(dir,{recursive:true,force:true});}
+
