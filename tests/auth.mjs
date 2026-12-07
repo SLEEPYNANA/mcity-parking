@@ -29,7 +29,7 @@ function loginFrom(localAddress) {
   return new Promise((resolve, reject) => {
     const req = httpRequest(base + '/auth/login', {
       method: 'POST', localAddress, agent: false,
-      headers: {origin, 'content-type': 'application/json', 'x-real-ip': '192.0.2.99'}
+      headers: {origin, 'content-type': 'application/json', 'x-real-ip': '192.0.2.99', 'x-forwarded-for': '192.0.2.99'}
     }, res => { res.resume(); resolve(res.statusCode); });
     req.on('error', reject);
     req.end(credentials);
@@ -54,6 +54,27 @@ try {
   await new Promise(resolve => proxyApp.server.close(resolve));
   proxyApp.db.close();
 }
+const managed = createApp({
+  dbPath: path.join(dir, 'managed.sqlite'), origin, production: false,
+  trustedProxyIPs: '127.0.0.1,192.0.2.10'
+});
+await new Promise(resolve => managed.server.listen(0, '127.0.0.1', resolve));
+try {
+  await addUser(managed.db, 'viewer@example.test', 'viewer-password-one', 'viewer');
+  managed.db.prepare('INSERT INTO auth_attempts (key, attempts, expires_at) VALUES (?, 120, ?)').run(
+    'login-ip:' + digest('192.0.2.1'), Date.now() + 900000
+  );
+  const loginViaEdge = chain => fetch('http://127.0.0.1:' + managed.server.address().port + '/auth/login', {
+    method: 'POST', headers: {origin, ...(chain ? {'x-forwarded-for': chain} : {})}, body: credentials
+  });
+  assert.equal((await loginViaEdge('192.0.2.99, ::ffff:192.0.2.1, 192.0.2.10')).status, 429);
+  assert.equal((await loginViaEdge('192.0.2.2, 192.0.2.10')).status, 200);
+  for (const chain of ['', '192.0.2.10', '192.0.2.2, invalid']) {
+    assert.equal((await loginViaEdge(chain)).status, 403);
+  }
+} finally {
+  await new Promise(resolve => managed.server.close(resolve));
+  managed.db.close();
+}
 console.log('PASS: standalone admin setup, email/password login, no public resident data, spoofed-header protection, viewer read-only enforcement, origin checks, password change/session revocation, logout and rate limits.');
 }finally{await new Promise(resolve=>server.close(resolve));db.close();fs.rmSync(dir,{recursive:true,force:true});}
-
