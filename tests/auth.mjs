@@ -1,3 +1,4 @@
+import {enrolAndLogin} from './passkey-fixture.mjs';
 import {digest} from '../auth.mjs';
 import {request as httpRequest} from 'node:http';
 import assert from 'node:assert/strict';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import {createApp} from '../server.mjs';import {addUser} from '../auth.mjs';
@@ -5,7 +6,7 @@ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mcity-auth-'));const origin='htt
 async function request(route,method='GET',body,cookie,sendOrigin=true){return fetch(base+route,{method,redirect:'manual',headers:{...(sendOrigin?{origin}:{}),'content-type':'application/json',...(cookie?{cookie}:{})},...(body?{body:JSON.stringify(body)}:{})});}const cookieOf=r=>r.headers.get('set-cookie')?.split(';')[0];
 try{assert.equal((await request('/')).status,303);assert.equal((await request('/register-data.js')).status,303);assert.equal((await fetch(base+'/api/registry',{headers:{'oai-authenticated-user-id':'spoof'}})).status,401);
 assert.equal((await request('/auth/setup','POST',{setupToken:'wrong',email:'admin@example.test',password:'test-password-one'})).status,403);
-let r=await request('/auth/setup','POST',{setupToken,email:'admin@example.test',password:'test-password-one'});assert.equal(r.status,200);const admin=cookieOf(r);assert(admin);assert(r.headers.get('set-cookie').includes('HttpOnly'));
+let r=await request('/auth/setup','POST',{setupToken,email:'admin@example.test',password:'test-password-one'});assert.equal(r.status,200);assert.equal(cookieOf(r),undefined);r=await enrolAndLogin(db,base,origin,'admin@example.test','test-password-one');const admin=cookieOf(r);assert(admin);assert(r.headers.get('set-cookie').includes('HttpOnly'));
 assert.equal((await request('/auth/setup','POST',{setupToken,email:'second@example.test',password:'test-password-one'})).status,409);
 assert.equal((await request('/api/registry','GET',null,admin)).status,200);let registry=await(await request('/api/registry','GET',null,admin)).json();assert.equal(registry.spots.length,557);assert(registry.spots.every(s=>!s.resident&&!s.registration));
 await addUser(db,'viewer@example.test','viewer-password-one','viewer');r=await request('/auth/login','POST',{email:'viewer@example.test',password:'viewer-password-one'});assert.equal(r.status,200);const viewer=cookieOf(r);assert.equal((await request('/api/registry','GET',null,viewer)).status,200);assert.equal((await request('/api/registry','PUT',registry,viewer)).status,403);assert.equal((await request('/api/cases/test','PUT',{},viewer)).status,403);
