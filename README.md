@@ -24,7 +24,7 @@ The supplied floor-plan drawing remains building-specific. Use a **private repos
 ## Local test
 
 1. Install Node 24 or later.
-2. Run `npm run build` and `npm test`.
+2. Run `npm ci`, then `npm run build` and `npm test`.
 3. Set `APP_ORIGIN=http://localhost:3000`, `DATABASE_PATH=./storage/mcity.sqlite` and a random `AUTH_SETUP_TOKEN` of at least 32 characters in your local environment.
 4. Run `npm start`. Visit `/setup` to create the first administrator, then `/login` for ordinary sign-in.
 
@@ -46,6 +46,15 @@ Official hosting references:
 - https://render.com/docs/blueprint-spec
 - https://render.com/docs/docker
 - https://render.com/docs/disks
+
+## Staff and administrator passkeys
+
+Every staff and administrator sign-in requires the account password and a personal passkey verified with a PIN or biometrics. Use HTTPS or localhost. Existing password-only sessions for these roles lose access on rollout. Arrange operator availability before the next shift.
+
+1. Sign in with your password and create your passkey when prompted. On shared concierge computers, use a personal phone or individual security key. Keep your request ID on screen.
+2. An authorised operator verifies your identity and matches the ID directly with the request on your device. Within ten minutes the operator runs `node scripts/approve-passkey.mjs EMAIL REQUEST_ID` in a trusted server terminal using the same DATABASE_PATH and APP_ORIGIN as the app.
+3. Sign in again and verify the passkey. Viewers continue to use password sign-in.
+4. For a lost key, the operator verifies identity first, then runs `node scripts/revoke-passkeys.mjs EMAIL`. This revokes keys, pending requests, the password and sessions. Use the existing password reset command below, then repeat enrolment and approval.
 
 ## Accounts
 
@@ -77,4 +86,4 @@ Run `node scripts/backup.mjs /private/path/backup.sqlite` for a consistent datab
 
 Once this private repository and hosting connection are set up, ChatGPT can help prepare changes and tests in that repository. Reviewed commits on the connected deployment branch can publish through Render. Your users only see the parking website and its own account login. They do not receive development access.
 
-Before commercial rollout, add the building's operational requirements: managed account onboarding/reset, MFA if required, off-host backup scheduling and verified restoration, monitoring and a security review. This package does not claim those services are already operating.
+Before commercial rollout, add the building's operational requirements: managed account onboarding/reset, off-host backup scheduling and verified restoration, monitoring and a security review. This package does not claim those services are already operating.
