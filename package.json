@@ -11,5 +11,8 @@
     "start": "node server.mjs",
     "test": "node tests/auth.mjs && node tests/records.mjs",
     "test:live": "npm --prefix reference/live-site run build && npm --prefix reference/live-site test"
+  },
+  "dependencies": {
+    "@simplewebauthn/server": "13.3.3"
   }
 }
