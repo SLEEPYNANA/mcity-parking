@@ -1,3 +1,5 @@
+import {revokePasskeys} from '../passkeys.mjs';
+import {enrolAndLogin} from './passkey-fixture.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';import os from 'node:os';import path from 'node:path';
 import {createApp} from '../server.mjs';import {addUser} from '../auth.mjs';
@@ -7,7 +9,7 @@ await addUser(db,'staff@example.test','synthetic-password-only','staff');
 await new Promise(r=>server.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+server.address().port;
 let cookie='';async function request(route,method='GET',body){return fetch(base+route,{method,headers:{origin,'content-type':'application/json',cookie},...(body?{body:JSON.stringify(body)}:{})});}
 try{
- const login=await request('/auth/login','POST',{email:'staff@example.test',password:'synthetic-password-only'});assert.equal(login.status,200);cookie=login.headers.get('set-cookie').split(';')[0];
+ const login=await enrolAndLogin(db,base,origin,'staff@example.test','synthetic-password-only');assert.equal(login.status,200);cookie=login.headers.get('set-cookie').split(';')[0];
  const first=await(await request('/api/registry')).json();const edited=structuredClone(first);edited.spots[0].notes='Synthetic edit';
  assert.equal((await request('/api/registry','PUT',edited)).status,200);
  assert.equal((await request('/api/registry','PUT',edited)).status,409);
@@ -23,4 +25,7 @@ try{
  assert.equal((await request('/api/cases/b','PUT',{...incident,affectedSpot:'2C'})).status,200);
  const history=await(await request('/api/cases/a/history')).json();assert.equal(history.history.length,2);assert.throws(()=>db.exec('DELETE FROM parking_case_events'));
  console.log('PASS: staff save, archive preservation, stale revisions, register validation, incident conflict, closure/release and immutable incident history.');
+ revokePasskeys(db,'staff@example.test');
+ assert.equal((await request('/api/registry')).status,401);
+ assert.equal((await request('/auth/login','POST',{email:'staff@example.test',password:'synthetic-password-only'})).status,401);
 }finally{await new Promise(r=>server.close(r));db.close();fs.rmSync(dir,{recursive:true,force:true});}
