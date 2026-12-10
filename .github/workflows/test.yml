@@ -16,3 +16,29 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: npm run test:live
+  container:
+    # Builds the production image and checks it starts as a non-root user with a writable volume.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: docker build -t mcity:ci .
+      - name: Start like Fly.io and check health
+        run: |
+          docker volume create mcity-ci
+          # Fly gives the volume to the image user; emulate that for the empty volume.
+          docker run --rm -u root -v mcity-ci:/app/storage mcity:ci chown node:node /app/storage
+          docker run -d --name mcity -p 3000:3000 -v mcity-ci:/app/storage \
+            -e APP_ORIGIN=https://ci.example.test -e CLIENT_IP_HEADER=fly-client-ip \
+            -e BACKUP_DIR=/app/storage/backups -e TMPDIR=/app/storage/tmp \
+            -e BACKUP_KEY="$(openssl rand -hex 32)" mcity:ci
+          for i in $(seq 1 20); do curl -fsS http://localhost:3000/health && break; sleep 1; done
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/setup)" = 404
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'fly-client-ip: 203.0.113.5' http://localhost:3000/login)" = 200
+          docker exec mcity whoami | grep -qx node
+          docker exec mcity node scripts/backup-daily.mjs
+          docker exec mcity sh -c 'ls /app/storage/backups/*.enc'
+          docker stop -t 15 mcity
+          docker logs mcity | grep -q 'mCITY server stopping (SIGTERM)'
