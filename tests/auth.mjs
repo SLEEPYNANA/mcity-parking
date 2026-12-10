@@ -77,5 +77,27 @@ try {
   await new Promise(resolve => managed.server.close(resolve));
   managed.db.close();
 }
+const prodDb = path.join(dir, 'production.sqlite');
+const prodOrigin = 'https://parking.example.test';
+const prod = createApp({dbPath: prodDb, origin: prodOrigin, setupToken, production: true});
+await new Promise(resolve => prod.server.listen(0, '127.0.0.1', resolve));
+try {
+  const prodBase = 'http://127.0.0.1:' + prod.server.address().port;
+  const post = (route, body) => fetch(prodBase + route, {
+    method: 'POST', headers: {origin: prodOrigin, 'content-type':'application/json'},
+    body: JSON.stringify(body)
+  });
+  assert.equal((await fetch(prodBase + '/setup')).status, 404);
+  assert.equal((await post('/auth/setup', {setupToken, email:'prod-admin@example.test', password:'test-password-one'})).status, 404);
+  assert.equal(prod.db.prepare('SELECT COUNT(*) n FROM auth_users').get().n, 0);
+  await addUser(prod.db, 'prod-admin@example.test', 'test-password-one', 'admin');
+  const login = await post('/auth/login', {email:'prod-admin@example.test', password:'test-password-one'});
+  assert.equal(login.status, 200);
+  assert.equal((await login.json()).passkeyRequired, true);
+  assert.equal(cookieOf(login), undefined);
+} finally {
+  await new Promise(resolve => prod.server.close(resolve));
+  prod.db.close();
+}
 console.log('PASS: standalone admin setup, email/password login, no public resident data, spoofed-header protection, viewer read-only enforcement, origin checks, password change/session revocation, logout and rate limits.');
 }finally{await new Promise(resolve=>server.close(resolve));db.close();fs.rmSync(dir,{recursive:true,force:true});}

@@ -10,7 +10,7 @@ Prepared from the working private Sites version. This is a separate deployment p
 - Standalone Node 24 server and SQLite database. No npm dependencies are needed.
 - Invite-only accounts: **viewer** can read; **staff** and **admin** can save register/case changes. The backend enforces read-only roles; hiding buttons is not the security boundary.
 - Password hashing using scrypt, opaque hashed sessions, HttpOnly/SameSite cookies (Secure in production), same-origin write checks, sign-in attempt limits, logout, password change and session revocation.
-- One-time administrator setup; command-line account creation/reset/disable. There is no public signup or automated reset-email service in this edition.
+- Local-only browser setup; command-line account creation/reset/disable. Hosted admin accounts are created from an authorised shell. There is no public signup or automated reset-email service in this edition.
 - A Dockerfile, Render deployment blueprint and GitHub test workflow.
 
 This is a tested migration candidate, not a completed hosting deployment or an independent security audit. Keep the current site running until the replacement is deployed, data is transferred and management has tested it.
@@ -28,14 +28,14 @@ The supplied floor-plan drawing remains building-specific. Use a **private repos
 3. Set `APP_ORIGIN=http://localhost:3000`, `DATABASE_PATH=./storage/mcity.sqlite` and a random `AUTH_SETUP_TOKEN` of at least 32 characters in your local environment.
 4. Run `npm start`. Visit `/setup` to create the first administrator, then `/login` for ordinary sign-in.
 
-Never reuse test credentials for real accounts. The setup key is entered on the HTTPS setup form and is never placed in a URL.
+Never reuse test credentials for real accounts. The local development setup key is entered on the local setup form and is never placed in a URL.
 
 ## Hosting on Render
 
 1. Create an empty **private** GitHub repository named `mcity-parking`. Upload these source files; do not upload database exports.
 2. Connect that repository to Render and deploy the included `render.yaml` blueprint. It declares a paid service and persistent disk: review the hosting charge before provisioning. No service or charge has been created by this package.
 3. Set `APP_ORIGIN` to the exact HTTPS URL assigned by the host, without a trailing slash. The database must be on the disk at `/app/storage/mcity.sqlite`.
-4. Obtain the generated `AUTH_SETUP_TOKEN` from the hosting dashboard privately. Open `/setup` over HTTPS and create your administrator account. Do not paste passwords or the setup key into chat.
+4. From an authorised hosting shell, create the first administrator with `node scripts/user.mjs add ADMIN_EMAIL admin`, supplying the password over private stdin as described below. Use the deployed `DATABASE_PATH`. Sign in at `/login` and complete passkey approval. Browser setup is disabled in production; remove any old `AUTH_SETUP_TOKEN` from the host after updating. Never paste passwords into chat or GitHub.
 5. Import the live data **before opening the main workspace** if using the full transfer procedure below. A regular visit to `/` seeds a blank register.
 6. Check owner/staff/viewer access, a real record save, its archive, temporary parking conflicts, daily follow-ups and a backup restore before replacing the old URL.
 7. Attach a domain only when you are ready. Keep the service single-instance with this SQLite design; horizontal scaling needs a database architecture change.
