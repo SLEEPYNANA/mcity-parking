@@ -20,3 +20,17 @@ All test records are synthetic and use temporary/in-memory databases. No product
 The suites do not prove every UI path, production security or operational readiness. Docker is unavailable in the review environment, so no container build was performed. No live Render deployment or production migration was performed. Browser/mobile, load, full backup recovery, email delivery and platform sign-in as an external reviewer are not certified by these tests. See REVIEW_GUIDE.md for the remaining acceptance work.
 
 GitHub Actions runs the two suites on future pushes/PRs; inspect the Actions result for the exact review commit rather than treating this report as a substitute for CI.
+
+## Deployment-readiness update — 10 December 2026
+
+Branch `claude/deploy-readiness`, built on the combined staging candidate (#9). Node v24.24.0, Linux.
+
+| Check | Result |
+| --- | --- |
+| npm run build, npm test (auth, records, backup, backup-daily, deploy) | PASS |
+| npm run test:live | PASS |
+| Production-mode start as a non-root user, root-owned app files, writable storage | PASS (`/health` 200, `/setup` 404, clean SIGTERM shutdown) |
+| Scheduled backup job and preflight against a production-style configuration | PASS (encrypted backup written; preflight correctly fails until an admin passkey is approved) |
+| Memory with six simultaneous sign-ins and map loads | Peak about 290 MB RSS, so the Fly configuration uses 512 MB |
+
+Not run here: a Docker build (the review environment could not reach Docker Hub). The new `container` job in `test.yml` builds and starts the image on GitHub Actions, so check that result on the PR. No Fly.io or Render deployment, real data or real passkey device was used.

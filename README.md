@@ -11,7 +11,8 @@ Prepared from the working private Sites version. This is a separate deployment p
 - Invite-only accounts: **viewer** can read; **staff** and **admin** can save register/case changes. The backend enforces read-only roles; hiding buttons is not the security boundary.
 - Password hashing using scrypt, opaque hashed sessions, HttpOnly/SameSite cookies (Secure in production), same-origin write checks, sign-in attempt limits, logout, password change and session revocation.
 - Local-only browser setup; command-line account creation/reset/disable. Hosted admin accounts are created from an authorised shell. There is no public signup or automated reset-email service in this edition.
-- A Dockerfile, Render deployment blueprint and GitHub test workflow.
+- A Dockerfile, Fly.io configuration (`fly.toml`), Render blueprint, GitHub test and security workflows.
+- Scheduled encrypted backups inside the app, clean shutdown, and a go-live checklist (`node scripts/preflight.mjs`).
 
 This is a tested migration candidate, not a completed hosting deployment or an independent security audit. Keep the current site running until the replacement is deployed, data is transferred and management has tested it.
 
@@ -30,7 +31,13 @@ The supplied floor-plan drawing remains building-specific. Use a **private repos
 
 Never reuse test credentials for real accounts. The local development setup key is entered on the local setup form and is never placed in a URL.
 
+## Hosting on Fly.io (lowest cost)
+
+Follow [docs/DEPLOY_FLY.md](docs/DEPLOY_FLY.md). In short: set your app name in `fly.toml`, `fly apps create`, `fly secrets set BACKUP_KEY=…`, then `fly deploy --ha=false`. Create the first administrator in `fly ssh console`, approve their passkey, and run `node scripts/preflight.mjs` until it reports no failures.
+
 ## Hosting on Render
+
+Render's free plan has no persistent disk, so the database would be wiped on every restart. Use a paid instance with the disk in `render.yaml`. You must also choose a proxy mode (see `.env.example`) after confirming which client-address header Render guarantees. This guide has not verified one for Render.
 
 1. Create an empty **private** GitHub repository named `mcity-parking`. Upload these source files; do not upload database exports.
 2. Connect that repository to Render and deploy the included `render.yaml` blueprint. It declares a paid service and persistent disk: review the hosting charge before provisioning. No service or charge has been created by this package.
@@ -80,7 +87,9 @@ Large register/archive rows exceed the connected database row viewer's safe resp
 
 ## Backup and recovery
 
-Use the [encrypted backup and recovery runbook](docs/ENCRYPTED_RECOVERY.md) for the new backup and restore commands, secret handling, and a synthetic restore rehearsal. The code does not configure production scheduling, off-host storage, or alerts.
+When `BACKUP_DIR` and `BACKUP_KEY` are set, the running app makes an encrypted backup 5 minutes after start and every `BACKUP_INTERVAL_HOURS` (default 24), keeping `BACKUP_RETENTION_DAYS` (default 30). These stay on the same disk as the database. You still need to copy them off the host regularly (see docs/DEPLOY_FLY.md).
+
+Use the [encrypted backup and recovery runbook](docs/ENCRYPTED_RECOVERY.md) for the new backup and restore commands, secret handling, and a synthetic restore rehearsal. The code schedules local encrypted backups; it does not configure off-host storage or alerts.
 
 ## Future changes through ChatGPT
 

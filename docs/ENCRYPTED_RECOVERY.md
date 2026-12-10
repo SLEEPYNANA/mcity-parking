@@ -1,6 +1,6 @@
 # Encrypted backup and recovery
 
-These commands are for the standalone M-City app. This branch includes tools and synthetic tests only. It does not enable a production schedule, remote destination, retention lock, key vault, or alerting. The existing hosted site is not changed.
+These commands are for the standalone M-City app. This branch includes tools and synthetic tests only. The app can schedule local backups (see README); it does not provide a remote destination, retention lock, key vault, or alerting. The existing hosted site is not changed.
 
 ## Take an encrypted snapshot
 
@@ -10,11 +10,11 @@ Use Node.js 24, the database's actual absolute path, and an existing private des
 
 The tool reads SQLite without opening the app, takes a consistent SQLite snapshot, then encrypts it with AES-256-GCM and a fresh random IV. The destination must not exist; the completed encrypted file is published atomically, mode 0600. Encryption protects copies, not the running database. SQLite produces a temporary plaintext snapshot before encryption; set TMPDIR to a private directory on an encrypted volume and restrict operator access to it. A normal exit removes temporary files. Following a crash, an authorized operator should verify no job is active and securely clean up any abandoned private staging directories.
 
-The optional runner below defaults to 30 days of local retention and requires absolute DATABASE_PATH and BACKUP_DIR values. It only prunes matching old local automated backup files after a new local backup succeeds; it neither sends nor verifies an off-host copy. Leave it unscheduled until remote copying, retention, and alerting are set up and a restore has passed. Do not rely on local retention for recovery.
+The optional runner below defaults to 30 days of local retention and requires absolute DATABASE_PATH and BACKUP_DIR values. It only prunes matching old local automated backup files after a new local backup succeeds; it neither sends nor verifies an off-host copy. The app runs it on a schedule when BACKUP_DIR and BACKUP_KEY are set (see README). Set up off-host copies and alerting and pass a restore test before relying on it; do not rely on local retention alone for recovery.
 
     node scripts/backup-daily.mjs
 
-Use a scheduler that can access the SQLite volume (a separate Render cron job does not share it). Alert an assigned operator on backup command failure, missing successful remote copies, or failed restores. Keep a separately controlled encrypted copy off-host with protected retention and tightly scoped upload and restore access. Upload and verify the new copy before relying on remote retention; never allow the app service account to delete protected copies. Agree allowed maximum data loss and recovery time with IT.
+The built-in schedule runs inside the app, so it can reach the SQLite volume (a separate Render cron job could not). Alert an assigned operator on backup command failure, missing successful remote copies, or failed restores. Keep a separately controlled encrypted copy off-host with protected retention and tightly scoped upload and restore access. Upload and verify the new copy before relying on remote retention; never allow the app service account to delete protected copies. Agree allowed maximum data loss and recovery time with IT.
 
 ## Restore and prove recovery
 
