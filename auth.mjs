@@ -1,5 +1,8 @@
 import {randomBytes,randomUUID,scrypt as rawScrypt,timingSafeEqual,createHash} from 'node:crypto';import {promisify} from 'node:util';
-const scrypt=promisify(rawScrypt);export const digest=value=>createHash('sha256').update(String(value)).digest('hex');
+const scryptRaw=promisify(rawScrypt);
+// Each hash uses 32 MB. Run them one at a time so a burst of sign-ins cannot exhaust a small host's memory.
+let scryptQueue=Promise.resolve();
+const scrypt=(...args)=>{const run=scryptQueue.then(()=>scryptRaw(...args));scryptQueue=run.then(()=>{},()=>{});return run;};export const digest=value=>createHash('sha256').update(String(value)).digest('hex');
 export const normalizeEmail=value=>String(value||'').trim().toLowerCase();
 export async function passwordHash(password){if(typeof password!=='string'||password.length<12||password.length>256)throw Error('Use a password between 12 and 256 characters.');const salt=randomBytes(16).toString('hex');const key=await scrypt(password,salt,64,{N:32768,r:8,p:1,maxmem:64*1024*1024});return `scrypt1:${salt}:${key.toString('hex')}`;}
 export async function passwordMatches(password,stored){if(typeof password!=='string'||password.length>256)return false;try{const [version,salt,key]=stored.split(':');if(version!=='scrypt1')return false;const actual=await scrypt(password,salt,64,{N:32768,r:8,p:1,maxmem:64*1024*1024});const expected=Buffer.from(key,'hex');return actual.length===expected.length&&timingSafeEqual(actual,expected);}catch{return false;}}
