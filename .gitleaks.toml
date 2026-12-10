@@ -1,7 +1,10 @@
 [extend]
 useDefault = true
 
-[[allowlists]]
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
 # Only exact source-manifest checksum lines qualify.
 condition = "AND"
 paths = ['''^docs/SOURCE_MANIFEST\.json$''']
