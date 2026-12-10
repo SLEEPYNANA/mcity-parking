@@ -1,6 +1,53 @@
 (()=>{const $=id=>document.getElementById(id);let cases=[],register=[],editing=null,revision=0;const active=c=>c.stage!=='Closed';const today=()=>{let d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};const nextDay=(from=today())=>{let d=new Date(from+'T12:00:00');d.setDate(d.getDate()+1);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};const fields=['affectedSpot','rego','carModel','residentName','residentApartment','residentPhone','reportedDate','noticeDate','nextCheck','lastChecked','temporarySpot','notes','stage'];const checks=['temporaryConfirmed','residentContacted','residentReturned'];
 async function load(){const [r,s]=await Promise.all([fetch('/api/cases'),fetch('/api/registry')]);if(!r.ok||!s.ok)throw Error('Could not load parking cases');cases=(await r.json()).cases;register=(await s.json()).spots;$('newCase').disabled=false;render();window.dispatchEvent(new CustomEvent('parking-cases-updated',{detail:cases}));}
-function render(){const query=$('caseSearch').value.trim().toLowerCase(),filter=$('caseFilter').value;const list=cases.filter(c=>(filter==='all'||filter==='active'&&active(c)||filter==='due'&&active(c)&&c.nextCheck&&c.nextCheck<=today()||filter==='closed'&&!active(c))&&[c.affectedSpot,c.rego,c.residentName,c.temporarySpot].some(v=>String(v||'').toLowerCase().includes(query)));$('caseCounts').textContent=cases.filter(active).length+' active · '+cases.filter(c=>active(c)&&c.nextCheck&&c.nextCheck<=today()).length+' follow-ups due · '+cases.filter(c=>active(c)&&c.temporarySpot).length+' temporary allocations';$('caseRows').replaceChildren();for(const c of list){let tr=document.createElement('tr');for(const value of [c.affectedSpot,c.rego,c.residentName||'Not recorded',c.stage==='Vehicle moved'?(c.residentContacted?'Awaiting resident return':'Car moved · contact resident now'):c.stage,c.nextCheck||'—',c.temporarySpot?(active(c)?c.temporarySpot:c.temporarySpot+' · released'):'—']){let td=document.createElement('td');td.textContent=value;if(value&&c.temporarySpot&&String(value).startsWith(c.temporarySpot)&&hasAssignee(register.find(s=>s.number===c.temporarySpot))){let warning=document.createElement('small');warning.className='temporaryOwnerWarning';warning.textContent='Assigned to another resident';td.append(warning);}tr.append(td);}if(active(c)&&c.nextCheck&&c.nextCheck<=today())tr.className='caseDue';let td=document.createElement('td'),b=document.createElement('button');b.textContent='Open case';b.onclick=()=>open(c);td.append(b);tr.append(td);$('caseRows').append(tr);}if(!list.length){let tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=7;td.textContent=cases.length?'No incidents match the current filters. ':'No parking incidents recorded.';if(cases.length){const reset=document.createElement('button');reset.type='button';reset.textContent='Show all recorded incidents';reset.onclick=()=>{$('caseSearch').value='';$('caseFilter').value='all';render();};td.append(reset);}tr.append(td);$('caseRows').append(tr);}}
+function nextAction(c) {
+  if (!active(c)) return 'Case closed';
+  if (c.stage === 'Vehicle moved') return c.residentContacted ? 'Confirm the resident has returned to their bay' : 'Notify the resident that their bay is available';
+  if (c.stage === 'Reported') return 'Issue a parking notice';
+  return c.nextCheck ? 'Check whether the vehicle has moved on ' + c.nextCheck : 'Arrange the next vehicle check';
+}
+function render() {
+  const query = $('caseSearch').value.trim().toLowerCase();
+  const filter = $('caseFilter').value;
+  const due = c => active(c) && c.nextCheck && c.nextCheck <= today();
+  const list = cases.filter(c => {
+    const inGroup = filter === 'all' || (filter === 'active' && active(c)) ||
+      (filter === 'closed' && !active(c)) || (filter === 'due' && due(c));
+    return inGroup && [c.affectedSpot,c.rego,c.residentName,c.temporarySpot].some(v => String(v || '').toLowerCase().includes(query));
+  }).sort((a,b) => Number(active(b))-Number(active(a)) || Number(Boolean(due(b)))-Number(Boolean(due(a))));
+  $('caseCounts').textContent = 'Showing ' + list.length + ' of ' + cases.length + ' recorded incidents';
+  const rows = $('caseRows');
+  rows.replaceChildren();
+  for (const c of list) {
+    const card = document.createElement('article');
+    card.className = 'incidentCard';
+    const line = (tag, value) => {
+      const el = document.createElement(tag);
+      el.textContent = value;
+      card.append(el);
+      return el;
+    };
+    line('h3', 'Bay ' + c.affectedSpot + ' · ' + c.stage);
+    line('p', 'Unauthorised rego: ' + (c.rego || 'Not recorded') + ' · Resident: ' + (c.residentName || 'Not recorded'));
+    line('p', 'Temporary bay: ' + (c.temporarySpot ? c.temporarySpot + (active(c) ? '' : ' (released)') : 'None allocated'));
+    if (c.temporarySpot && hasAssignee(register.find(s => s.number === c.temporarySpot))) line('p','Temporary bay assigned to another resident').className = 'temporaryOwnerWarning';
+    if (active(c)) line('p', 'Next step: ' + nextAction(c));
+    const button = line('button','View case and history');
+    button.type = 'button';
+    button.setAttribute('aria-label','View case and history for bay ' + c.affectedSpot);
+    button.onclick = () => open(c);
+    rows.append(card);
+  }
+  if (!list.length) {
+    rows.textContent = cases.length ? 'No incidents match these filters. ' : 'No incidents recorded yet.';
+    if (cases.length) {
+      const reset = document.createElement('button');
+      reset.textContent = 'Show all recorded incidents';
+      reset.onclick = () => { $('caseSearch').value = ''; $('caseFilter').value = 'all'; render(); $('caseSearch').focus(); };
+      rows.append(reset);
+    }
+  }
+}
 const spotCode=value=>String(value||'').trim().toUpperCase().replace(/\s+/g,'');
 function hasAssignee(s){return !!s&&[s,...s.sourceRecords||[]].some(r=>['resident','apartment','ownerName','ownerApartment','renterName','renterApartment'].some(k=>String(r[k]||'').trim()));}
 function temporaryWarning(){const number=spotCode($('case-temporarySpot').value),s=register.find(s=>s.number===number),target=$('temporarySpotWarning');target.hidden=!number;target.textContent=!number?'':!s?'Spot not found. Enter the full number including C or B.':hasAssignee(s)?'This spot belongs to / is assigned to someone else. Confirm their permission and availability before allocating it.':'No resident details recorded. Confirm physical availability before allocating.';}
