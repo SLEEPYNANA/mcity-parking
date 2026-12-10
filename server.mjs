@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {initPasskeys,beginPasskey,finishPasskey} from './passkeys.mjs';
 import {isIP} from 'node:net';
 import http from 'node:http';import fs from 'node:fs';import path from 'node:path';import {pathToFileURL} from 'node:url';import {openDB} from './db.mjs';import {addUser,passwordMatches,passwordHash,createSession,getSession,normalizeEmail,rateLimit,safeEqual,digest} from './auth.mjs';import worker from './dist/server/index.js';
@@ -28,8 +29,14 @@ if (trusted.has(null)) throw Error('TRUSTED_PROXY_IPS requires comma-separated I
 if (trusted.size && trustLocalProxy) throw Error('Choose one proxy mode');
 const configured=new URL(origin);if(production&&configured.protocol!=='https:')throw Error('APP_ORIGIN must use HTTPS in production');const {db,env}=openDB(dbPath);initPasskeys(db);const login=fs.readFileSync(new URL('./login.html',import.meta.url),'utf8'),account=fs.readFileSync(new URL('./account.html',import.meta.url),'utf8');
 const cookie=token=>`mcity_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800${production?'; Secure':''}`;
-const server=http.createServer(async(req,res)=>{const reply=(status,value,headers={})=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'same-origin','x-frame-options':'DENY',...(production?{'strict-transport-security':'max-age=31536000'}:{}),...headers});res.end(typeof value==='string'?value:JSON.stringify(value));};try{const url=new URL(req.url,configured.origin),method=req.method||'GET';if(url.pathname==='/health'&&method==='GET')return reply(200,{status:'ok'});if(production&&['/setup','/auth/setup'].includes(url.pathname))return reply(404,{error:'Not found'});if(['GET','HEAD'].includes(method)&&['/login','/setup'].includes(url.pathname))return reply(200,method==='HEAD'?'':login,{'content-type':'text/html; charset=utf-8'});
-if(!['GET','HEAD'].includes(method)&&req.headers.origin!==configured.origin)return reply(403,{error:'Request origin not allowed'});let body='';if(!['GET','HEAD'].includes(method)){for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>1900000)return reply(413,{error:'Request too large'});}}
+const scriptHashes=[login,account].flatMap(html=>[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>"'sha256-"+createHash('sha256').update(m[1]).digest('base64')+"'"));const csp="default-src 'self'; script-src 'self' "+scriptHashes.join(' ')+"; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+const server=http.createServer({requestTimeout:30000,headersTimeout:10000,maxHeaderSize:16384},async(req,res)=>{const reply=(status,value,headers={})=>{if([401,403,429].includes(status))console.warn(JSON.stringify({type:'security_event',status,time:new Date().toISOString()}));res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'same-origin','x-frame-options':'DENY','content-security-policy':csp,...(production?{'strict-transport-security':'max-age=31536000'}:{}),...headers,'cache-control':'no-store'});res.end(typeof value==='string'?value:JSON.stringify(value));};try{const url=new URL(req.url,configured.origin),method=req.method||'GET';if(url.pathname==='/health'&&method==='GET')return reply(200,{status:'ok'});if(production&&['/setup','/auth/setup'].includes(url.pathname))return reply(404,{error:'Not found'});if(['GET','HEAD'].includes(method)&&['/login','/setup'].includes(url.pathname))return reply(200,method==='HEAD'?'':login,{'content-type':'text/html; charset=utf-8'});
+if(!['GET','HEAD'].includes(method)&&req.headers.origin!==configured.origin)return reply(403,{error:'Request origin not allowed'});const user=getSession(db,req.headers.cookie);
+if(url.pathname.startsWith('/api/') && !user)return reply(401,{error:'Sign in to access your parking workspace'});
+if(url.pathname.startsWith('/api/') && user && !rateLimit(db,'api:'+user.id+':'+(method==='PUT'?'write':'read'),method==='PUT'?120:900))return reply(429,{error:'Too many requests'},{'retry-after':'900'});
+const authWrite=method==='POST' && url.pathname.startsWith('/auth/');
+let body='';if(!['GET','HEAD'].includes(method)){if(url.pathname!=='/auth/logout'&&!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']||''))return reply(415,{error:'JSON required'});const limit=authWrite?16000:url.pathname.startsWith('/api/cases/')?15000:1900000;if(Number(req.headers['content-length']||0)>limit)return reply(413,{error:'Request too large'});const chunks=[];let bytes=0;for await(const chunk of req){bytes+=chunk.length;if(bytes>limit)return reply(413,{error:'Request too large'});chunks.push(chunk);}body=Buffer.concat(chunks).toString('utf8');}
+let loginNetwork;
 if (method === 'POST' && url.pathname === '/auth/login') {
   const peer = req.socket.remoteAddress;
   let client = peer;
@@ -41,13 +48,14 @@ if (method === 'POST' && url.pathname === '/auth/login') {
     client = req.headers['x-real-ip'];
     if (typeof client !== 'string' || !isIP(client)) return reply(400, {error: 'Invalid proxy configuration'});
   }
+  loginNetwork = client;
   if (!rateLimit(db, 'login-ip:' + digest(client), 120)) {
     return reply(429, {error: 'Too many login attempts from this network. Try again later.'});
   }
 }
-const jsonBody=()=>{if(body.length>16000)throw Error('Request too large');return JSON.parse(body||'{}');};const user=getSession(db,req.headers.cookie);
-if(url.pathname==='/auth/setup'&&method==='POST'){const input=jsonBody();if(!setupToken||setupToken.length<32||!safeEqual(input.setupToken||'',setupToken)||!rateLimit(db,'setup'))return reply(403,{error:'Setup is unavailable or the setup key is incorrect'});if(db.prepare('SELECT COUNT(*) AS n FROM auth_users').get().n)return reply(409,{error:'Setup is already complete'});await addUser(db,input.email,input.password,'admin',true);return reply(200,{ok:true});}
-if(url.pathname==='/auth/login'&&method==='POST'){const input=jsonBody(),email=normalizeEmail(input.email);if(!rateLimit(db,'login:'+digest(email)))return reply(429,{error:'Too many attempts. Try again in 15 minutes.'});const row=db.prepare('SELECT * FROM auth_users WHERE email=? AND active=1').get(email);const fallback='scrypt1:00000000000000000000000000000000:'+('00'.repeat(64));if(!await passwordMatches(input.password,row?.password_hash||fallback)||!row)return reply(401,{error:'Email or password is incorrect'});const privileged = row.role === 'staff' || row.role === 'admin';
+const jsonBody=()=>{if(body.length>16000)throw Error('Request too large');const value=JSON.parse(body||'{}');if(!value||typeof value!=='object'||Array.isArray(value))throw new SyntaxError('Invalid JSON object');return value;};
+if(url.pathname==='/auth/setup'&&method==='POST'){const input=jsonBody();if(!setupToken||setupToken.length<32||!rateLimit(db,'setup')||!safeEqual(input.setupToken||'',setupToken))return reply(403,{error:'Setup is unavailable or the setup key is incorrect'});if(db.prepare('SELECT COUNT(*) AS n FROM auth_users').get().n)return reply(409,{error:'Setup is already complete'});await addUser(db,input.email,input.password,'admin',true);return reply(200,{ok:true});}
+if(url.pathname==='/auth/login'&&method==='POST'){const input=jsonBody(),email=normalizeEmail(input.email);if(!rateLimit(db,'login:'+digest(JSON.stringify([loginNetwork,email]))))return reply(429,{error:'Too many attempts. Try again in 15 minutes.'});const row=db.prepare('SELECT * FROM auth_users WHERE email=? AND active=1').get(email);const fallback='scrypt1:00000000000000000000000000000000:'+('00'.repeat(64));if(!await passwordMatches(input.password,row?.password_hash||fallback)||!row)return reply(401,{error:'Email or password is incorrect'});const privileged = row.role === 'staff' || row.role === 'admin';
 if (privileged) {
   if (!input.token) return reply(200, await beginPasskey(db,row,configured.origin));
   const proof = await finishPasskey(db,row,configured.origin,input);
@@ -56,14 +64,24 @@ if (privileged) {
 }
 const current = db.prepare('SELECT role,password_hash FROM auth_users WHERE id=? AND active=1').get(row.id);
 if (!current || current.password_hash !== row.password_hash || current.role !== row.role) return reply(401,{error:'Sign in again'});
-db.prepare('DELETE FROM auth_attempts WHERE key=?').run('login:'+digest(email));return reply(200,{ok:true},{'set-cookie':cookie(createSession(db,row.id,privileged))});}
+db.prepare('DELETE FROM auth_attempts WHERE key=?').run('login:'+digest(JSON.stringify([loginNetwork,email])));return reply(200,{ok:true},{'set-cookie':cookie(createSession(db,row.id,privileged))});}
 if(!user){if(url.pathname.startsWith('/api/')||url.pathname.startsWith('/auth/'))return reply(401,{error:'Sign in to access your parking workspace'});return reply(303,'',{'location':'/login'});}
-if(url.pathname==='/api/me'&&method==='GET')return reply(200,user);
+if(url.pathname==='/api/me'&&method==='GET')return reply(200,{...user,draftScope:digest('draft:'+String(req.headers.cookie).split(';').map(v=>v.trim()).find(v=>v.startsWith('mcity_session=')))});
 if(url.pathname==='/account'&&method==='GET')return reply(200,account,{'content-type':'text/html; charset=utf-8'});
 if(url.pathname==='/auth/logout'&&method==='POST'){const token=String(req.headers.cookie||'').split(';').map(v=>v.trim()).find(v=>v.startsWith('mcity_session='))?.slice(14);if(token)db.prepare('DELETE FROM auth_sessions WHERE token_hash=?').run(digest(token));return reply(200,{ok:true},{'set-cookie':`mcity_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${production?'; Secure':''}`});}
 if(url.pathname==='/auth/password'&&method==='POST'){if(!rateLimit(db,'password:'+user.id))return reply(429,{error:'Too many attempts'});const input=jsonBody(),row=db.prepare('SELECT password_hash FROM auth_users WHERE id=?').get(user.id);if(!await passwordMatches(input.currentPassword,row.password_hash))return reply(401,{error:'Current password is incorrect'});const hash=await passwordHash(input.newPassword);db.exec('BEGIN');try{db.prepare('UPDATE auth_users SET password_hash=? WHERE id=?').run(hash,user.id);db.prepare('DELETE FROM auth_sessions WHERE user_id=?').run(user.id);db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}return reply(200,{ok:true},{'set-cookie':cookie(createSession(db,user.id,user.role==='admin'||user.role==='staff'))});}
 if(!['GET','HEAD','PUT'].includes(method))return reply(405,{error:'Method not allowed'});if(user.role==='viewer'&&!['GET','HEAD'].includes(method))return reply(403,{error:'Your account is read-only. Contact management to request editing access.'});
-const headers=new Headers(req.headers);for(const key of [...headers.keys()])if(key.startsWith('oai-')||key==='cookie'||key==='authorization')headers.delete(key);headers.set('oai-authenticated-user-id',user.id);headers.set('oai-authenticated-user-email',user.email);const response=await worker.fetch(new Request(configured.origin+url.pathname+url.search,{method,headers,...(!['GET','HEAD'].includes(method)?{body}:{})}),env);return reply(response.status,method==='HEAD'?'':await response.text(),Object.fromEntries(response.headers));
+if(user.role==='viewer'){
+  if(url.pathname.startsWith('/api/archives/') || url.pathname.startsWith('/api/cases/')) return reply(403,{error:'Staff access required'});
+  if(url.pathname==='/register-data.js') return reply(200,'const REGISTRATION_SOURCE={version:"viewer",sheet:"",spots:{},review:[]};',{'content-type':'text/javascript'});
+}
+const headers=new Headers(req.headers);for(const key of [...headers.keys()])if(key.startsWith('oai-')||key==='cookie'||key==='authorization')headers.delete(key);headers.set('oai-authenticated-user-id',user.id);headers.set('oai-authenticated-user-email',user.email);const response=await worker.fetch(new Request(configured.origin+url.pathname+url.search,{method,headers,...(!['GET','HEAD'].includes(method)?{body}:{})}),env);if(user.role==='viewer' && method==='GET' && response.ok && ['/api/registry','/api/cases'].includes(url.pathname)){
+  const data=await response.json();
+  if(data.spots) data.spots=data.spots.map(({id,number,x,y,layout,status})=>({id,number,x,y,layout,status}));
+  if(data.cases) data.cases=data.cases.map(({id,affectedSpot,stage,nextCheck})=>({id,affectedSpot,stage,nextCheck}));
+  return reply(200,data);
+}
+return reply(response.status,method==='HEAD'?'':await response.text(),Object.fromEntries(response.headers));
 }catch(error){if(error instanceof SyntaxError)return reply(400,{error:'Invalid request'});if(/password|valid email|role/i.test(error.message))return reply(400,{error:error.message});console.error('Request failed:',error.name);return reply(500,{error:'Unable to complete request'});}});
 return{server,db};}
 if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href){const {server}=createApp();server.listen(Number(process.env.PORT)||3000,process.env.TRUST_LOCAL_PROXY==='1'?'127.0.0.1':'0.0.0.0',()=>console.log('mCITY server started'));}

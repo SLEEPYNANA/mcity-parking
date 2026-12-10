@@ -16,6 +16,10 @@ try{
  fs.mkdirSync(configured,{recursive:true,mode:0o700});
  const dir=fs.realpathSync(configured);
  if(fs.statSync(dir).mode&0o077)throw Error('Private directory required');
+ const volume=fs.statfsSync(source);
+ if(volume.blocks>0 && volume.bavail/volume.blocks<=0.2) {
+   log('database_disk_low',{availableBytes:volume.bavail*volume.bsize});
+ }
  stage='backup';
  const name='mcity-auto-'+new Date().toISOString().replace(/[:.]/g,'-')+'-'+randomUUID()+'.enc';
  temp=path.join(dir,'.'+name+'.partial');

@@ -17,6 +17,14 @@ try{
  assert.throws(()=>db.exec('DELETE FROM parking_archive'));
  const current=await(await request('/api/registry')).json();assert.equal(current.spots[0].notes,'Synthetic edit');
  assert.equal((await request('/api/registry','PUT',{...current,spots:current.spots.slice(1)})).status,400);
+ const invalid = structuredClone(current);
+ invalid.spots[0].unexpectedField = 'test';
+ const rejected = await request('/api/registry','PUT',invalid);
+ assert.equal(rejected.status,400);
+ assert.equal((await rejected.json()).error,'Invalid records');
+ delete invalid.spots[0].unexpectedField;
+ invalid.spots[0].notes = 'x'.repeat(1001);
+ assert.equal((await request('/api/registry','PUT',invalid)).status,400);
  const incident={revision:0,affectedSpot:'1C',rego:'TEST-001',reportedDate:'2026-11-19',stage:'Notice issued',noticeDate:'2026-11-19',nextCheck:'2026-11-20',temporarySpot:'4C',temporaryConfirmed:true};
  assert.equal((await request('/api/cases/a','PUT',incident)).status,200);
  assert.equal((await request('/api/cases/b','PUT',{...incident,affectedSpot:'2C'})).status,409);

@@ -9,7 +9,14 @@ assert.equal((await request('/auth/setup','POST',{setupToken:'wrong',email:'admi
 let r=await request('/auth/setup','POST',{setupToken,email:'admin@example.test',password:'test-password-one'});assert.equal(r.status,200);assert.equal(cookieOf(r),undefined);r=await enrolAndLogin(db,base,origin,'admin@example.test','test-password-one');const admin=cookieOf(r);assert(admin);assert(r.headers.get('set-cookie').includes('HttpOnly'));
 assert.equal((await request('/auth/setup','POST',{setupToken,email:'second@example.test',password:'test-password-one'})).status,409);
 assert.equal((await request('/api/registry','GET',null,admin)).status,200);let registry=await(await request('/api/registry','GET',null,admin)).json();assert.equal(registry.spots.length,557);assert(registry.spots.every(s=>!s.resident&&!s.registration));
-await addUser(db,'viewer@example.test','viewer-password-one','viewer');r=await request('/auth/login','POST',{email:'viewer@example.test',password:'viewer-password-one'});assert.equal(r.status,200);const viewer=cookieOf(r);assert.equal((await request('/api/registry','GET',null,viewer)).status,200);assert.equal((await request('/api/registry','PUT',registry,viewer)).status,403);assert.equal((await request('/api/cases/test','PUT',{},viewer)).status,403);
+await addUser(db,'viewer@example.test','viewer-password-one','viewer');r=await request('/auth/login','POST',{email:'viewer@example.test',password:'viewer-password-one'});assert.equal(r.status,200);const viewer=cookieOf(r);
+const view = await request('/api/registry','GET',null,viewer);
+assert.ok(view.headers.get('content-security-policy').includes("frame-ancestors 'none'"));
+const viewBay = (await view.json()).spots[0];
+assert.deepEqual(Object.keys(viewBay).sort(),['id','layout','number','status','x','y']);
+assert.equal((await request('/api/archives/1','GET',null,viewer)).status,403);
+assert.equal((await request('/api/cases/test/history','GET',null,viewer)).status,403);
+assert.equal((await request('/api/registry','GET',null,viewer)).status,200);assert.equal((await request('/api/registry','PUT',registry,viewer)).status,403);assert.equal((await request('/api/cases/test','PUT',{},viewer)).status,403);
 assert.equal((await request('/api/registry','PUT',registry,admin,false)).status,403);assert.equal((await request('/auth/login','POST',{email:'admin@example.test',password:'wrong'})).status,401);
 assert.equal((await request('/auth/password','POST',{currentPassword:'wrong',newPassword:'replacement-password'},admin)).status,401);r=await request('/auth/password','POST',{currentPassword:'test-password-one',newPassword:'replacement-password'},admin);assert.equal(r.status,200);const newAdmin=cookieOf(r);assert.equal((await request('/api/me','GET',null,admin)).status,401);assert.equal((await request('/api/me','GET',null,newAdmin)).status,200);assert.equal((await request('/auth/logout','POST',{},newAdmin)).status,200);assert.equal((await request('/api/me','GET',null,newAdmin)).status,401);
 for(let i=0;i<11;i++)r=await request('/auth/login','POST',{email:'unknown@example.test',password:'wrong'});assert.equal(r.status,429);
@@ -46,7 +53,7 @@ try {
     'login-ip:' + digest('192.0.2.1'), Date.now() + 900000
   );
   const proxyLogin = ip => fetch('http://127.0.0.1:' + proxyApp.server.address().port + '/auth/login', {
-    method: 'POST', headers: {origin, ...(ip ? {'x-real-ip': ip} : {})}, body: credentials
+    method: 'POST', headers: {origin, 'content-type':'application/json', ...(ip ? {'x-real-ip': ip} : {})}, body: credentials
   });
   assert.equal((await proxyLogin()).status, 400);
   assert.equal((await proxyLogin('192.0.2.1')).status, 429);
@@ -66,7 +73,7 @@ try {
     'login-ip:' + digest('192.0.2.1'), Date.now() + 900000
   );
   const loginViaEdge = chain => fetch('http://127.0.0.1:' + managed.server.address().port + '/auth/login', {
-    method: 'POST', headers: {origin, ...(chain ? {'x-forwarded-for': chain} : {})}, body: credentials
+    method: 'POST', headers: {origin, 'content-type':'application/json', ...(chain ? {'x-forwarded-for': chain} : {})}, body: credentials
   });
   assert.equal((await loginViaEdge('192.0.2.99, ::ffff:192.0.2.1, 192.0.2.10')).status, 429);
   assert.equal((await loginViaEdge('192.0.2.2, 192.0.2.10')).status, 200);
