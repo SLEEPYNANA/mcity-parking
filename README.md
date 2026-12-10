@@ -71,7 +71,7 @@ Large register/archive rows exceed the connected database row viewer's safe resp
 
 ## Backup and recovery
 
-Run `node scripts/backup.mjs /private/path/backup.sqlite` for a consistent database backup, then keep an encrypted copy away from this host. Test restoration into a separate instance before relying on it. The backup includes account password hashes and session records, so treat it as sensitive. Stop the service before replacing its database during a planned restore, and remove restored session rows before bringing it online.
+Use the [encrypted backup and recovery runbook](docs/ENCRYPTED_RECOVERY.md) for the new backup and restore commands, secret handling, and a synthetic restore rehearsal. The code does not configure production scheduling, off-host storage, or alerts.
 
 ## Future changes through ChatGPT
 
