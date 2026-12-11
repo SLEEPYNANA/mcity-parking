@@ -91,8 +91,10 @@ When `BACKUP_DIR` and `BACKUP_KEY` are set, the running app makes an encrypted b
 
 Use the [encrypted backup and recovery runbook](docs/ENCRYPTED_RECOVERY.md) for the new backup and restore commands, secret handling, and a synthetic restore rehearsal. The code schedules local encrypted backups; it does not configure off-host storage or alerts.
 
-## Future changes through ChatGPT
+## Ownership and changes
 
-Once this private repository and hosting connection are set up, ChatGPT can help prepare changes and tests in that repository. Reviewed commits on the connected deployment branch can publish through Render. Your users only see the parking website and its own account login. They do not receive development access.
+Connect IT owns deployment, hosting, security sign-off and future changes from handover (December 2026). Changes go through pull requests on this repository and must pass the automated tests and security checks before merging. Deploy only reviewed commits from `main`.
 
-Before commercial rollout, add the building's operational requirements: managed account onboarding/reset, off-host backup scheduling and verified restoration, monitoring and a security review. This package does not claim those services are already operating.
+Staff and residents only see the parking website and their own account. They never get access to the code, the host or the database.
+
+Before production, complete the checklist in [docs/STAGING_ACCEPTANCE.md](docs/STAGING_ACCEPTANCE.md). In particular: off-host backup copies with a timed restore drill, alerting for backup failures, a management decision on viewer fields, and an independent security review. This package doesn't claim those are already in place.
