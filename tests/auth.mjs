@@ -13,7 +13,9 @@ await addUser(db,'viewer@example.test','viewer-password-one','viewer');r=await r
 const view = await request('/api/registry','GET',null,viewer);
 assert.ok(view.headers.get('content-security-policy').includes("frame-ancestors 'none'"));
 const viewBay = (await view.json()).spots[0];
-assert.deepEqual(Object.keys(viewBay).sort(),['id','layout','number','status','x','y']);
+assert.deepEqual(Object.keys(viewBay).sort(),['id','layout','number','occupancy','status','x','y']);
+assert.deepEqual(Object.keys(viewBay.occupancy).sort(),['empty','potentiallyEmpty','reserved','vehicle']);
+assert.ok(Object.values(viewBay.occupancy).every(v=>typeof v==='boolean'));
 assert.equal((await request('/api/archives/1','GET',null,viewer)).status,403);
 assert.equal((await request('/api/cases/test/history','GET',null,viewer)).status,403);
 assert.equal((await request('/api/registry','GET',null,viewer)).status,200);assert.equal((await request('/api/registry','PUT',registry,viewer)).status,403);assert.equal((await request('/api/cases/test','PUT',{},viewer)).status,403);

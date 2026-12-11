@@ -1,7 +1,10 @@
 import {createHash} from 'node:crypto';
 import {initPasskeys,beginPasskey,finishPasskey} from './passkeys.mjs';
 import {isIP} from 'node:net';
-import http from 'node:http';import fs from 'node:fs';import path from 'node:path';import {pathToFileURL,fileURLToPath} from 'node:url';import {spawn} from 'node:child_process';import {openDB} from './db.mjs';import {addUser,passwordMatches,passwordHash,createSession,getSession,normalizeEmail,rateLimit,safeEqual,digest} from './auth.mjs';import worker from './dist/server/index.js';
+import http from 'node:http';import fs from 'node:fs';import path from 'node:path';import {pathToFileURL,fileURLToPath} from 'node:url';import {spawn} from 'node:child_process';import vm from 'node:vm';import {randomUUID} from 'node:crypto';import {openDB} from './db.mjs';import {addUser,passwordMatches,passwordHash,createSession,getSession,normalizeEmail,rateLimit,safeEqual,digest} from './auth.mjs';import worker from './dist/server/index.js';
+// Same occupancy rules the browser uses (public/occupancy.js), so viewers see the same bay colours as staff.
+const occupancy=(()=>{const context={};vm.createContext(context);vm.runInContext(fs.readFileSync(new URL('./public/occupancy.js',import.meta.url),'utf8'),context);return context.MCITY_OCCUPANCY;})();
+export const viewerSpot=(s,cases)=>({id:s.id,number:s.number,x:s.x,y:s.y,layout:s.layout,status:s.status,occupancy:occupancy.summarize(s,cases)});
 function canonicalIP(value) {
   if (typeof value !== 'string' || value.includes('%') || !isIP(value)) return null;
   if (isIP(value) === 4) return value;
@@ -23,7 +26,7 @@ function forwardedClient(peer, header, trusted) {
   return null;
 }
 
-export function createApp({dbPath=process.env.DATABASE_PATH||'./storage/mcity.sqlite',origin=process.env.APP_ORIGIN||'http://localhost:3000',setupToken=process.env.AUTH_SETUP_TOKEN||'',trustedProxyIPs=process.env.TRUSTED_PROXY_IPS||'',trustLocalProxy=process.env.TRUST_LOCAL_PROXY==='1',clientIpHeader=process.env.CLIENT_IP_HEADER||'',production=process.env.NODE_ENV==='production'}={}){
+export function createApp({dbPath=process.env.DATABASE_PATH||'./storage/mcity.sqlite',origin=process.env.APP_ORIGIN||'http://localhost:3000',setupToken=process.env.AUTH_SETUP_TOKEN||'',trustedProxyIPs=process.env.TRUSTED_PROXY_IPS||'',trustLocalProxy=process.env.TRUST_LOCAL_PROXY==='1',clientIpHeader=process.env.CLIENT_IP_HEADER||'',liveCheckMs=25000,production=process.env.NODE_ENV==='production'}={}){
 const trusted = new Set(trustedProxyIPs ? trustedProxyIPs.split(',').map(ip => canonicalIP(ip.trim())) : []);
 if (trusted.has(null)) throw Error('TRUSTED_PROXY_IPS requires comma-separated IP addresses');
 if (trusted.size && trustLocalProxy) throw Error('Choose one proxy mode');
@@ -34,6 +37,13 @@ if (production && !clientIpHeader && !trusted.size && !trustLocalProxy) console.
 const configured=new URL(origin);if(configured.username||configured.password||configured.pathname!=='/'||configured.search||configured.hash||origin.endsWith('/'))throw Error('APP_ORIGIN must be an origin only, for example https://example.fly.dev (no path or trailing slash)');if(production&&configured.protocol!=='https:')throw Error('APP_ORIGIN must use HTTPS in production');const {db,env}=openDB(dbPath);initPasskeys(db);const login=fs.readFileSync(new URL('./login.html',import.meta.url),'utf8'),account=fs.readFileSync(new URL('./account.html',import.meta.url),'utf8');
 const cookie=token=>`mcity_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800${production?'; Secure':''}`;
 const scriptHashes=[login,account].flatMap(html=>[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>"'sha256-"+createHash('sha256').update(m[1]).digest('base64')+"'"));const csp="default-src 'self'; script-src 'self' "+scriptHashes.join(' ')+"; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+// Live updates: a change notice (never record data) is pushed to open pages over Server-Sent Events.
+// Pages then re-fetch through the normal routes, so role filtering and read-only rules still apply.
+const bootId=randomUUID();let changeSeq=0;const streams=new Set();const MAX_STREAMS_PER_USER=6,MAX_STREAMS=300;
+const changeVersion=()=>bootId+':'+changeSeq;
+const publishChange=()=>{changeSeq++;const message='data: '+JSON.stringify({version:changeVersion()})+'\n\n';for(const c of streams)c.res.write(message);};
+const endStream=c=>{streams.delete(c);try{c.res.end();}catch{}};
+const heartbeat=setInterval(()=>{for(const c of [...streams]){const current=getSession(db,c.cookie);if(!current||current.id!==c.userId||current.role!==c.role){endStream(c);continue;}c.res.write(': ping\n\n');}},liveCheckMs);heartbeat.unref();
 const server=http.createServer({requestTimeout:30000,headersTimeout:10000,maxHeaderSize:16384},async(req,res)=>{const reply=(status,value,headers={})=>{if([401,403,429].includes(status))console.warn(JSON.stringify({type:'security_event',status,time:new Date().toISOString()}));res.writeHead(status,{'content-type':'application/json',...headers,'cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'same-origin','x-frame-options':'DENY','content-security-policy':csp,'permissions-policy':'camera=(), microphone=(), geolocation=(), payment=(), usb=()','cross-origin-opener-policy':'same-origin',...(production?{'strict-transport-security':'max-age=31536000'}:{})});res.end(typeof value==='string'?value:JSON.stringify(value));};try{const url=new URL(req.url,configured.origin),method=req.method||'GET';if(url.pathname==='/health'&&method==='GET')return reply(200,{status:'ok'});if(production&&['/setup','/auth/setup'].includes(url.pathname))return reply(404,{error:'Not found'});if(['GET','HEAD'].includes(method)&&['/login','/setup'].includes(url.pathname))return reply(200,method==='HEAD'?'':login,{'content-type':'text/html; charset=utf-8'});
 if(!['GET','HEAD'].includes(method)&&req.headers.origin!==configured.origin)return reply(403,{error:'Request origin not allowed'});const user=getSession(db,req.headers.cookie);
 if(url.pathname.startsWith('/api/') && !user)return reply(401,{error:'Sign in to access your parking workspace'});
@@ -73,6 +83,14 @@ const current = db.prepare('SELECT role,password_hash FROM auth_users WHERE id=?
 if (!current || current.password_hash !== row.password_hash || current.role !== row.role) return reply(401,{error:'Sign in again'});
 db.prepare('DELETE FROM auth_attempts WHERE key=?').run('login:'+digest(JSON.stringify([loginNetwork,email])));return reply(200,{ok:true},{'set-cookie':cookie(createSession(db,row.id,privileged))});}
 if(!user){if(url.pathname.startsWith('/api/')||url.pathname.startsWith('/auth/'))return reply(401,{error:'Sign in to access your parking workspace'});return reply(303,'',{'location':'/login'});}
+if(url.pathname==='/api/events'&&method==='GET'){
+  if([...streams].filter(c=>c.userId===user.id).length>=MAX_STREAMS_PER_USER||streams.size>=MAX_STREAMS)return reply(429,{error:'Too many live connections'},{'retry-after':'60'});
+  res.writeHead(200,{'content-type':'text/event-stream; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','x-accel-buffering':'no'});
+  const c={res,userId:user.id,role:user.role,cookie:req.headers.cookie};streams.add(c);
+  res.write('retry: 5000\ndata: '+JSON.stringify({version:changeVersion()})+'\n\n');
+  req.on('close',()=>streams.delete(c));return;
+}
+if(url.pathname==='/api/changes'&&method==='GET')return reply(200,{version:changeVersion()});
 if(url.pathname==='/api/me'&&method==='GET')return reply(200,{...user,draftScope:digest('draft:'+String(req.headers.cookie).split(';').map(v=>v.trim()).find(v=>v.startsWith('mcity_session=')))});
 if(url.pathname==='/account'&&method==='GET')return reply(200,account,{'content-type':'text/html; charset=utf-8'});
 if(url.pathname==='/auth/logout'&&method==='POST'){const token=String(req.headers.cookie||'').split(';').map(v=>v.trim()).find(v=>v.startsWith('mcity_session='))?.slice(14);if(token)db.prepare('DELETE FROM auth_sessions WHERE token_hash=?').run(digest(token));return reply(200,{ok:true},{'set-cookie':`mcity_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${production?'; Secure':''}`});}
@@ -84,12 +102,15 @@ if(user.role==='viewer'){
 }
 const headers=new Headers(req.headers);for(const key of [...headers.keys()])if(key.startsWith('oai-')||key==='cookie'||key==='authorization')headers.delete(key);headers.set('oai-authenticated-user-id',user.id);headers.set('oai-authenticated-user-email',user.email);const response=await worker.fetch(new Request(configured.origin+url.pathname+url.search,{method,headers,...(!['GET','HEAD'].includes(method)?{body}:{})}),env);if(user.role==='viewer' && method==='GET' && response.ok && ['/api/registry','/api/cases'].includes(url.pathname)){
   const data=await response.json();
-  if(data.spots) data.spots=data.spots.map(({id,number,x,y,layout,status})=>({id,number,x,y,layout,status}));
+  // Work out occupancy from the full record first, then send only the safe summary.
+  if(data.spots){const caseResponse=await worker.fetch(new Request(configured.origin+'/api/cases',{headers}),env);if(!caseResponse.ok)return reply(503,{error:'Online records unavailable. Try again shortly.'});const cases=(await caseResponse.json()).cases||[];data.spots=data.spots.map(s=>viewerSpot(s,cases));}
   if(data.cases) data.cases=data.cases.map(({id,affectedSpot,stage,nextCheck})=>({id,affectedSpot,stage,nextCheck}));
   return reply(200,data);
 }
+if(method==='PUT'&&response.ok)publishChange();
 return reply(response.status,method==='HEAD'?'':await response.text(),Object.fromEntries(response.headers));
 }catch(error){if(error instanceof SyntaxError)return reply(400,{error:'Invalid request'});if(/password|valid email|role/i.test(error.message))return reply(400,{error:error.message});console.error('Request failed:',error.name);return reply(500,{error:'Unable to complete request'});}});
+server.closeLiveUpdates=()=>{clearInterval(heartbeat);for(const c of [...streams])endStream(c);};server.on('close',()=>clearInterval(heartbeat));
 return{server,db};}
 // Daily encrypted backups inside the running service, for hosts without cron (such as Fly.io).
 // Enabled only when BACKUP_DIR and BACKUP_KEY are set; the job itself is scripts/backup-daily.mjs.
@@ -109,6 +130,6 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1]
   if(!backups&&process.env.NODE_ENV==='production')console.warn('Warning: scheduled backups are off. Set BACKUP_DIR and BACKUP_KEY to enable them.');
   server.listen(Number(process.env.PORT)||3000,process.env.TRUST_LOCAL_PROXY==='1'?'127.0.0.1':'0.0.0.0',()=>console.log('mCITY server started'));
   let stopping=false;
-  const stop=signal=>{if(stopping)return;stopping=true;console.log('mCITY server stopping ('+signal+')');backups?.stop();server.close(()=>{try{db.close();}catch{}process.exit(0);});server.closeIdleConnections?.();setTimeout(()=>{try{db.close();}catch{}process.exit(0);},10000).unref();};
+  const stop=signal=>{if(stopping)return;stopping=true;console.log('mCITY server stopping ('+signal+')');backups?.stop();server.closeLiveUpdates();server.close(()=>{try{db.close();}catch{}process.exit(0);});server.closeIdleConnections?.();setTimeout(()=>{try{db.close();}catch{}process.exit(0);},10000).unref();};
   process.on('SIGTERM',()=>stop('SIGTERM'));process.on('SIGINT',()=>stop('SIGINT'));
 }
