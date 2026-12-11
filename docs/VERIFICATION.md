@@ -34,3 +34,15 @@ Branch `claude/deploy-readiness`, built on the combined staging candidate (#9). 
 | Memory with six simultaneous sign-ins and map loads | Peak about 290 MB RSS, so the Fly configuration uses 512 MB |
 
 Not run here: a Docker build (the review environment could not reach Docker Hub). The new `container` job in `test.yml` builds and starts the image on GitHub Actions, so check that result on the PR. No Fly.io or Render deployment, real data or real passkey device was used.
+
+## Viewer occupancy and live updates — 11 December 2026
+
+| Check | Result |
+| --- | --- |
+| Shared occupancy rules (`public/occupancy.js`) against the previous in-page functions, 200,000 random records | Identical results |
+| `npm test` (now including `tests/live.mjs`), `npm run test:live` | PASS |
+| Browser (Chrome), viewer, **before** this fix | Occupied bay 1C shown as empty; 537 of 557 bays empty |
+| Browser (Chrome), viewer, after this fix | 1C occupied, 2C "potentially empty", 5C empty; no resident or rego text in the page |
+| Staff save seen on an open viewer page without reload | 0.2 s; temporary-parking case 0.4 s |
+| Staff page idle / staff page with an open edit when another device saves | Updates in 0.25 s / edit kept, with a "will load when you finish this edit" status |
+| Event stream held open past the 30 s request timeout | Open after 62 s, with heartbeats |
