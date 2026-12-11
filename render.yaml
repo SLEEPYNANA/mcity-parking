@@ -10,8 +10,6 @@ services:
         value: production
       - key: APP_ORIGIN
         sync: false
-      - key: AUTH_SETUP_TOKEN
-        generateValue: true
       - key: DATABASE_PATH
         value: /app/storage/mcity.sqlite
     disk:

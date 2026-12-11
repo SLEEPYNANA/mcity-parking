@@ -7,3 +7,5 @@ storage/
 *.db*
 exports/
 *.zip
+dist/
+reference/live-site/dist/

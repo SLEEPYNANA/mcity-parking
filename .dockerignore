@@ -10,3 +10,8 @@ node_modules
 reference
 docs
 tests
+fly.toml
+render.yaml
+README.md
+SECURITY.md
+.github

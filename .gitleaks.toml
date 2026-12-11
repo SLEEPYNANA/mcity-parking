@@ -1,0 +1,12 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+# Only exact source-manifest checksum lines qualify.
+condition = "AND"
+paths = ['''^docs/SOURCE_MANIFEST\.json$''']
+regexTarget = "line"
+regexes = ['''^\s*"[^"]+"\s*:\s*"[0-9a-f]{64}",?\s*$''']
