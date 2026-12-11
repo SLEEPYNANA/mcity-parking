@@ -38,10 +38,11 @@ kill_timeout = "15s"
   auto_stop_machines = "off"
   auto_start_machines = true
   min_machines_running = 1
+  # Each open page keeps one live-update connection, so limit by connections, not requests.
   [http_service.concurrency]
-    type = "requests"
-    soft_limit = 50
-    hard_limit = 100
+    type = "connections"
+    soft_limit = 200
+    hard_limit = 250
 
   [[http_service.checks]]
     method = "GET"
